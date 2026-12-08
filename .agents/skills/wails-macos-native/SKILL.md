@@ -70,7 +70,7 @@ description: 本项目 AnyDevice 的 macOS Wails 原生窗口（AnyDevice.app）
   （`HideWindowOnClose` 默认 false；源码证据 darwin/WindowDelegate.m → Application.m）。
   自动化验证时 System Events 需要辅助功能权限，通常只能用 `open -n` 启动 + `kill` 收尾。
 
-## 多显示器验证（本机 2 屏，左外接 2560×1440 + 内置 1440×900）
+## 多显示器验证（本机 2 屏，分辨率用 `system_profiler SPDisplaysDataType` 现取）
 
 - 不要用全屏 `screencapture` 判断窗口是否出现：默认是**每屏截一个文件**（不是只截主屏，容易误判漏窗口）；
   `-m` 才是只截主屏。要精确验证某个窗口，用窗口 ID 截图（见下）。

@@ -17,15 +17,14 @@ go build -tags wails,desktop,production \
   WKWebView 里的 WebSocket/麦克风会直接失败。
 - **无标签 `go build` 会回退成浏览器 `--app` 独立窗口模式**（`desktop_browser.go`；macOS 无 Chrome/Edge 时回退 `webview_go`/WKWebView），只适合调试，别当发布态验证。
 - macOS 架构由 `MAC_ARCH=arm64|amd64|universal` 选择；版本号取自 `git describe --tags`（tag 即版本，不用改文件）。
-- 三个脚本：`build.sh`（macOS .app + Windows 交叉编译）、`build-appimage.sh`（Linux AppImage）、
-  `fetch-libopus-amd64.sh`（从 Homebrew bottle 重建 macOS amd64 静态库，CI 校验可复现性）。
+- 四个脚本：`build.sh`（macOS .app + Windows 交叉编译）、`build-appimage.sh`（Linux AppImage）、
+  `fetch-libopus-amd64.sh`（从 Homebrew bottle 重建 macOS amd64 静态库，CI 校验可复现性）、
+  `smoke.sh`（无 tag 二进制 + 真实进程的服务冒烟，CI 的 Linux job 调用）。
 
 ## CI 门禁与本地验证分工
 
 重活（全量测试、Wails 生产构建、前端打包、三平台构建/AppImage）一律交给 GitHub Actions，
-本地只跑秒级检查。完整流程见全局 skill `github-ci-flow`：worktree 内提交 → 推送分支 →
-`gh pr create` → `gh pr checks --watch` 全绿 → `gh pr merge --rebase --delete-branch` →
-本地 `git pull --ff-only` 并清理 worktree。
+本地只跑秒级检查；PR 流程按全局 skill `github-ci-flow` 执行。
 
 - 本地（提交前，秒级）：
 
@@ -44,7 +43,7 @@ go build -tags wails,desktop,production \
   CGO_ENABLED=1 CC=x86_64-w64-mingw32-gcc GOOS=windows GOARCH=amd64 go build ./internal/audio/  # 需本机 mingw-w64
   ```
 
-- CI 覆盖（`.github/workflows/ci.yml`；job 列表与数量以该文件为准，数量用 `yq '.jobs | keys | length' .github/workflows/ci.yml` 现取）：
+- CI 覆盖（`.github/workflows/ci.yml`；job 列表与数量以该文件 `jobs:` 段为准）：
   `macos`（gofmt / go vet / go test / 前端 svelte-check + build / Wails 生产构建 /
   vendored libopus 可复现性校验 / 三架构 .app 打包上传）、
   `windows-cross`（Linux 上交叉编译 Windows 平台层 mouse/keyboard）、
