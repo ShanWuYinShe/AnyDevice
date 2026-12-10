@@ -16,6 +16,9 @@ PORT="${1:-18099}"
 cd "$(dirname "$0")/.." || exit 1
 
 echo ">>> 构建冒烟二进制（无 tag 浏览器模式，-no-ui 下无窗口）..."
+# 必须先构建前端：go:embed all:dist 在只有 .gitkeep 时也能编译通过，
+# 缺前端不会报错，只会让下面「根路径返回真实页面」的断言失败。
+./scripts/build-frontend.sh || exit 1
 go build -o bin/any_device-smoke main.go || exit 1
 
 echo ">>> 启动（隔离 discovery、无头、端口 ${PORT}）..."
@@ -33,6 +36,15 @@ check() {
 echo ">>> GET /api/status"
 STATUS=$(curl -s "http://127.0.0.1:$PORT/api/status")
 check "status HTTP 可达" "0" "$?"
+# 根路径必须是真实页面：这是「dist 为空 → 界面空白」的永久守卫，只测 /api/*
+# 抓不到该缺陷（历史上 CI 就这样长期假绿）。注意 200 本身不够——空 dist 时
+# http.FileServer 对 "/" 会回退成目录列表页（实测返回 200 + 一行 .gitkeep 链接），
+# 所以必须断言内容里有前端挂载点。
+STATUS_CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:$PORT/")
+check "根路径返回页面" "200" "$STATUS_CODE"
+curl -s --max-time 5 "http://127.0.0.1:$PORT/" | grep -q 'id="app"' \
+  && echo "PASS 根路径为前端 index.html" \
+  || { echo "FAIL 根路径不是前端页面（dist 可能为空）"; fail=1; }
 echo "$STATUS" | grep -q '"sys_audio_engine":false' && echo "PASS sys_audio_engine=false（按需启停）" || { echo "FAIL sys_audio_engine"; fail=1; }
 echo "$STATUS" | grep -q '"mic_audio_engine":false' && echo "PASS mic_audio_engine=false" || { echo "FAIL mic_audio_engine"; fail=1; }
 echo "$STATUS" | grep -q '"mouse_capture":false' && echo "PASS mouse_capture=false" || { echo "FAIL mouse_capture"; fail=1; }
