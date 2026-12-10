@@ -53,6 +53,15 @@ const (
 	waveFormatExtensible            = 0xFFFE
 	waveFormatIEEEFloat             = 0x0003
 
+	// WAVEFORMATEX 的**逻辑**长度是 18 字节（2+2+4+4+2+2+2）。Go 结构体因
+	// uint32 对齐实际占 20 字节，取扩展区绝对偏移时必须用逻辑长度，
+	// 不能用 unsafe.Sizeof——曾因此把 SubFormat GUID 读偏 2 字节，
+	// float32 设备被误判成 int32，采到的全是垃圾样点。
+	// WAVEFORMATEXTENSIBLE 扩展紧随 18 字节之后：
+	//   wValidBitsPerSample uint16 (2) → dwChannelMask uint32 (4) → SubFormat GUID (16)
+	waveFormatExSize = 18
+	subFormatOffset  = waveFormatExSize + 2 + 4 // = 24
+
 	// 统一输出格式
 	outSampleRate = 48000
 )
@@ -332,7 +341,7 @@ func (w *wasapiCapture) parseFormat(p *waveFormatEx) error {
 		//   dwChannelMask       uint32（4 字节）
 		//   SubFormat           GUID （16 字节，偏移 +6）
 		// KSDATAFORMAT_SUBTYPE_IEEE_FLOAT 的 Data1 = 3；PCM 的 Data1 = 1
-		sub := (*guid)(unsafe.Add(unsafe.Pointer(p), unsafe.Sizeof(*p)+6))
+		sub := (*guid)(unsafe.Add(unsafe.Pointer(p), subFormatOffset))
 		w.srcIsFloat = sub.Data1 == 3
 	}
 	w.resampleRatio = float64(w.srcRate) / float64(outSampleRate)
