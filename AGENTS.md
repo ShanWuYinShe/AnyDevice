@@ -5,7 +5,8 @@ macOS Wails 桌面应用（Go + 前端）。本文件只做项目特有补充，
 ## 常用命令
 
 ```bash
-bun run --cwd frontend build   # 前端产物到 internal/web/dist（随后 go build 嵌入）
+./scripts/build-frontend.sh   # 前端构建（frozen 安装 + svelte-check + 构建 + 断言产物）
+bun run --cwd frontend dev     # 前端热更新开发（/api 与 /ws 代理到本机 8080）
 ./scripts/build.sh             # macOS：Wails 原生窗口 → bin/AnyDevice.app（含 Info.plist 打包）
 go build -tags wails,desktop,production \
     -ldflags "-s -w -extldflags '-framework UniformTypeIdentifiers'" \
@@ -20,6 +21,18 @@ go build -tags wails,desktop,production \
 - 四个脚本：`build.sh`（macOS .app + Windows 交叉编译）、`build-appimage.sh`（Linux AppImage）、
   `fetch-libopus-amd64.sh`（从 Homebrew bottle 重建 macOS amd64 静态库，CI 校验可复现性）、
   `smoke.sh`（无 tag 二进制 + 真实进程的服务冒烟，CI 的 Linux job 调用）。
+  另有 `build-frontend.sh`（前端构建的唯一入口，见下条）。
+
+### 前端产物必须经 build-frontend.sh 生成
+
+`internal/web/embed.go` 用 `//go:embed all:dist`，仓库里 `dist/` 只有 `.gitkeep`，
+所以**没构建前端时 `go build` 依然成功**。产物缺失时根路径不会 404，而是返回 200
+和一行 `.gitkeep` 的目录列表页（`http.FileServer` 对 `/` 回退成目录列表）——服务
+看起来正常、界面却没有，比 404 更难发现。
+
+因此凡是 `go build` 要嵌入前端的路径（CI 各 job、release、`build.sh`、`smoke.sh`）
+一律调用 `scripts/build-frontend.sh`：它做 `bun install --frozen-lockfile` +
+`svelte-check` + 构建，并断言 `internal/web/dist/index.html` 真实存在。
 
 ## CI 门禁与本地验证分工
 

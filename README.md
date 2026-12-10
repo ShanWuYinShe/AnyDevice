@@ -207,7 +207,12 @@ bun run dev        # 启动 Vite 开发服务器（默认 5173）
 bun run build      # 构建产物到 internal/web/dist（随后 go build 即可）
 ```
 
-> 全新检出后若直接 `go build`，`internal/web/dist` 只有占位文件，页面为空白——请先执行前端构建（或使用 `scripts/build.sh`）。
+> 全新检出后若直接 `go build`，`internal/web/dist` 只有占位文件。此时服务照样启动，
+> 但根路径返回的是只有 `.gitkeep` 的目录列表页（HTTP 200，不是 404），界面等于空白。
+> 请先执行前端构建（或使用 `scripts/build.sh`）。
+>
+> 需要嵌入前端的构建（CI、release、`build.sh`、`smoke.sh`）统一用 `./scripts/build-frontend.sh`：
+> 它做 frozen 安装 + `svelte-check` + 构建，并断言产物真的生成，缺产物时直接失败而不是静默出包。
 
 > 多显示器 / 高 DPI：窗口按 macOS 逻辑坐标渲染（Retina 自动 2x），无需额外配置；窗口出现在哪块屏幕不影响服务监听、局域网地址与扫码连接。
 
