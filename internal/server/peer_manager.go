@@ -571,6 +571,9 @@ func (pm *PeerManager) forwardPeerAudio(pc *peerConnection, data []byte) {
 // 且映射仍开启时按指数退避自动重连（1s 起步、上限 reconnectMax、带随机抖动
 // 防多对端同步重连风暴），直到用户断开映射或会话被取消。
 func (pm *PeerManager) connectAndLoop(sessionCtx context.Context, peerID, target string) {
+	// 每条对端连接一个 goroutine：panic 会带走整个进程。
+	// 先登记 recover，再登记清理 —— 保证清理（retries 去重）在任何退出路径都执行。
+	defer util.RecoverGoroutine("peer.connectAndLoop")
 	defer func() {
 		pm.mu.Lock()
 		// 只删除仍指向本次会话的控制器：防止误删 disconnect 后用户新开的会话

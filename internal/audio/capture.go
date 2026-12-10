@@ -252,6 +252,10 @@ func (e *Engine) StopSupervisor() {
 // 订阅归零 → 延迟 idleGrace 后停止采集。启动失败按 retryDelay 重试
 // （不热循环重试，避免设备不可用时反而持续占 CPU）。
 func (e *Engine) supervise() {
+	// 采集设备监督循环：panic 会带走整个进程；隔离后至少保留键鼠映射与 UI。
+	// 注意 defer 顺序：RecoverGoroutine 必须在 close(supExited) 之前登记，
+	// 这样它最后执行，能捕获 close 之前的任何 panic。
+	defer util.RecoverGoroutine("audio.supervise." + e.kindName())
 	defer close(e.supExited)
 
 	var idleTimer, retryTimer *time.Timer
@@ -431,6 +435,9 @@ func (e *Engine) Start() error {
 // Opus 编码参数自适应也在本 goroutine 内按 2s 节拍驱动（不新增常驻
 // goroutine/定时器——按需启停会反复 Start/Stop，常驻对象容易泄漏）。
 func (e *Engine) encodeLoop(queue <-chan queuedFrame, done <-chan struct{}, exited chan struct{}) {
+	// 编码循环跑在独立 goroutine：panic 会带走整个进程，隔离后只影响本路音频。
+	// 先登记 recover、再 close(exited)，保证退出信号一定发出（Stop 在等它）。
+	defer util.RecoverGoroutine("audio.encodeLoop." + e.kindName())
 	defer close(exited)
 	tag := TagSystemAudioOpus
 	if e.kind == KindMic {
