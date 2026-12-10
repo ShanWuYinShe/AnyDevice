@@ -199,6 +199,9 @@ func runEventCapture(ctx context.Context, emit func(MouseEvent)) bool {
 		defer close(hookExited)
 		// 低级钩子要求常驻消息循环，必须独占 OS 线程
 		runtime.LockOSThread()
+		// 与 darwin 实现对称：线程独占必须配对释放，否则按需启停反复安装/卸载
+		// 钩子时会把 OS 线程一路钉死（goroutine 退出后线程无法回收）
+		defer runtime.UnlockOSThread()
 		mod, _, _ := procGetModuleHandleW.Call(0)
 		hhk, _, _ := procSetWindowsHookExW.Call(
 			wH_MOUSE_LL, msHookProcRef, mod, 0)
