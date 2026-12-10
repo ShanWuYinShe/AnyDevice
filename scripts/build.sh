@@ -22,13 +22,10 @@ LDFLAGS_COMMON="-s -w -X any_device/internal/util.BuildTime=${BUILD_TIME} -X mai
 MAC_EXTLD="-framework UniformTypeIdentifiers"
 
 echo ">>> 正在构建前端 (Svelte + Vite, 产物嵌入 internal/web/dist)..."
-cd frontend
-if [ ! -d node_modules ]; then
-    bun install
-fi
-bun run check
-bun run build
-cd ..
+# 统一走 build-frontend.sh：它做 --frozen-lockfile 安装 + svelte-check + 构建，
+# 并断言 index.html 真的生成（dist 只有 .gitkeep 时 go build 照样成功，
+# 缺陷只会在运行时表现为根路径 404 白屏）
+./scripts/build-frontend.sh
 
 # macOS 架构：arm64（默认，Apple Silicon 原生）/ amd64（Intel）/ universal（双架构通吃）
 MAC_ARCH="${MAC_ARCH:-arm64}"

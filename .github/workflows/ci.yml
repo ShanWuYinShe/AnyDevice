@@ -134,10 +134,17 @@ jobs:
         with:
           go-version: stable
 
+      - uses: oven-sh/setup-bun@v2
+
       - name: 安装 GTK/WebKitGTK/Opus 构建依赖
         run: |
           sudo apt-get update
           sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.0-dev libopus-dev pkg-config
+
+      # dist 里只有 .gitkeep 时 go build 照样通过，缺前端只会在运行时根路径
+      # 返回目录列表页；所以构建前端并断言 index.html 是这条 job 的必需前置。
+      - name: 构建前端（嵌入 internal/web/dist）
+        run: ./scripts/build-frontend.sh
 
       - name: 构建 Linux 桌面版（wails 标签）
         run: |
@@ -288,6 +295,14 @@ jobs:
             $env:PATH = [System.Environment]::GetEnvironmentVariable("PATH", "Machine") + ";" + [System.Environment]::GetEnvironmentVariable("PATH", "User")
           }
           gcc --version | Select-Object -First 1
+
+      # dist 只有 .gitkeep 时 go build 仍然成功，缺前端只会在运行时根路径
+      # 返回目录列表页（无界面）；
+      # 这里构建并断言，确保 CI 打出的 Windows 包里真的带界面。
+      - uses: oven-sh/setup-bun@v2
+      - name: 构建前端（嵌入 internal/web/dist）
+        shell: bash
+        run: ./scripts/build-frontend.sh
 
       - name: go vet
         # -unsafeptr=false：Windows 钩子回调的 LPARAM→unsafe.Pointer 是标准
