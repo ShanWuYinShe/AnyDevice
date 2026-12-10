@@ -26,7 +26,7 @@ func TestEncodeOffload(t *testing.T) {
 	e.encQueue = make(chan queuedFrame, 8)
 	e.encDone = make(chan struct{})
 	e.isRunning.Store(true)
-	go e.encodeLoop(e.encQueue, e.encDone)
+	go e.encodeLoop(e.encQueue, e.encDone, make(chan struct{}))
 	defer func() {
 		e.isRunning.Store(false)
 		close(e.encDone)
@@ -74,7 +74,7 @@ func TestEncodeOffloadLateFrame(t *testing.T) {
 	e.encQueue = make(chan queuedFrame, 8)
 	e.encDone = make(chan struct{})
 	e.isRunning.Store(true)
-	go e.encodeLoop(e.encQueue, e.encDone)
+	go e.encodeLoop(e.encQueue, e.encDone, make(chan struct{}))
 
 	// 模拟 Stop：先关运行闸（编码器从未创建，opus 恒 nil）
 	e.isRunning.Store(false)
@@ -121,7 +121,7 @@ func BenchmarkEmitPCMOverhead(b *testing.B) {
 	e.encQueue = make(chan queuedFrame, 8)
 	e.encDone = make(chan struct{})
 	e.isRunning.Store(true)
-	go e.encodeLoop(e.encQueue, e.encDone)
+	go e.encodeLoop(e.encQueue, e.encDone, make(chan struct{}))
 	defer func() {
 		e.isRunning.Store(false)
 		close(e.encDone)

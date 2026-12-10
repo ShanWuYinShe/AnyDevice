@@ -106,9 +106,20 @@ type Engine struct {
 	encQueue chan queuedFrame // 待编码帧（含采集时间戳，用于发送端延迟统计）
 	encDone  chan struct{}    // Stop 关闭后编码 goroutine 排空队列退出
 
-	// mu 只串行化 Start/Stop 生命周期；音频回调线程绝不碰它。
-	mu        sync.Mutex
-	isRunning atomic.Bool
+	// mu 只保护 Stop 自身；音频回调线程绝不碰它。
+	mu sync.Mutex
+	// lifecycleMu 串行化 Start 与 Stop 的整个函数体。
+	//
+	// 为什么需要第二把锁：Start 以前完全不取锁，只靠 isRunning 的 CAS 表达状态。
+	// 若 Stop 恰好落在 CAS 之后、encQueue/encDone 赋值之前，它会 close 上一代
+	// 甚至 nil 的 encDone（panic: close of closed/nil channel）；落在赋值之后则可能
+	// 关掉新一代的通道，让新 encodeLoop 立即退出、声音静默到下次重启。
+	// 本锁只被 Start/Stop 持有——音频回调线程不碰它，所以不会重演历史上
+	// 「回调线程 ↔ 阻塞初始化」的互等死锁（那个环由 isTestTone 等 atomic 改造解决）。
+	lifecycleMu sync.Mutex
+	encExited   chan struct{} // 本次运行 encodeLoop 的退出确认；Stop 关闭 encDone 后等待
+	toneDone    chan struct{} // 占位测试音 goroutine 的退出确认（仅调试路径非 nil）
+	isRunning   atomic.Bool
 	// isTestTone 用 atomic：onChunk（编码 goroutine）会查询它，若与 Stop 的
 	// e.mu 互斥会形成 Stop(持 mu 等 opusMu) ↔ encodeLoop(持 opusMu 等 mu)
 	// 的死锁环。
@@ -361,15 +372,19 @@ func (e *Engine) Kind() AudioKind {
 
 // Start begins capturing or generating audio.
 //
-// 重要：本函数不持 e.mu（e.mu 只保护 Stop 的生命周期串行化）——miniaudio
-// 初始化是阻塞调用，期间音频回调线程可能已启动并调用 emit；历史上持锁
-// 初始化曾导致回调线程与主线程互等死锁。运行态由 isRunning（atomic）表达，
-// 启停调用方由 supervisor 串行化。
+// 重要：本函数持 lifecycleMu（不是 e.mu）——e.mu 只保护 Stop 自身。
+// miniaudio 初始化是阻塞调用，期间音频回调线程可能已启动并调用 emit；
+// 历史上「回调线程抢 e.mu」与初始化互等造成死锁，那次是靠在回调路径改用
+// atomic 解决的。lifecycleMu 只有 Start/Stop 两个调用方会拿，回调线程不碰，
+// 因此既能防住并发启停互踩，也不会重演那个死锁。
 // 已知微泄漏：malgo DeviceInfo.ID.Pointer() 每次调用 C.CBytes 分配且
 // vendored malgo 无释放入口（third_party/malgo/device_info.go）——InitDevice
 // 同步复制 ID 后指针即无用，每次 Start 残留数十字节，量级可忽略，不做
 // vendored 改造（升级 malgo 会丢补丁）。
 func (e *Engine) Start() error {
+	e.lifecycleMu.Lock()
+	defer e.lifecycleMu.Unlock()
+
 	if !e.isRunning.CompareAndSwap(false, true) {
 		return nil
 	}
@@ -381,16 +396,25 @@ func (e *Engine) Start() error {
 	// Start 的重新赋值构成数据竞争。
 	e.encQueue = make(chan queuedFrame, 8)
 	e.encDone = make(chan struct{})
+	encExited := make(chan struct{})
+	e.encExited = encExited
 	e.latChunkMs.Store(0)
 	e.latEncodeMs.Store(0)
 	// 编码参数每次运行复位为默认平衡档：上一次运行可能已自适应到 Low/Quality，
 	// 而新编码器按 NewOpusEncoder 的默认参数创建，暴露的状态必须与之一致。
 	e.resetEncoderParams()
-	go e.encodeLoop(e.encQueue, e.encDone)
+	go e.encodeLoop(e.encQueue, e.encDone, encExited)
 	if err := e.start(); err != nil {
 		// 失败路径回滚 isRunning：否则引擎永久卡在「已运行」，后续 Start 假成功
 		e.isRunning.Store(false)
 		close(e.encDone) // 让编码 goroutine 随之退出
+		// 等它真的退出再返回：调用方（supervisor）可能在失败后立刻重试 Start，
+		// 那时旧 goroutine 还活着就会与新一代的队列/信号并存。
+		select {
+		case <-encExited:
+		case <-time.After(2 * time.Second):
+			util.Logf("[音频] 启动失败后编码 goroutine 退出超时（2s）")
+		}
 		// 设备未启动成功的失败路径里，malgo 上下文可能已创建：清理避免泄漏
 		if e.device == nil && e.ctx != nil {
 			e.ctx.Uninit()
@@ -406,7 +430,8 @@ func (e *Engine) Start() error {
 // 转换与 Opus Feed 都不再占用音频实时回调线程（2026-10-24 审查加固项 P6）。
 // Opus 编码参数自适应也在本 goroutine 内按 2s 节拍驱动（不新增常驻
 // goroutine/定时器——按需启停会反复 Start/Stop，常驻对象容易泄漏）。
-func (e *Engine) encodeLoop(queue <-chan queuedFrame, done <-chan struct{}) {
+func (e *Engine) encodeLoop(queue <-chan queuedFrame, done <-chan struct{}, exited chan struct{}) {
+	defer close(exited)
 	tag := TagSystemAudioOpus
 	if e.kind == KindMic {
 		tag = TagMicAudioOpus
@@ -745,6 +770,10 @@ func (e *Engine) autoSelectVirtualDevice(config *malgo.DeviceConfig, devType mal
 // 执行时会 use-after-free（销毁与 Feed 的互斥由 opusMu 保证，此顺序进一步
 // 收窄竞争窗口并杜绝「Stop 后回调又惰性新建编码器」的孤儿泄漏）。
 func (e *Engine) Stop() {
+	// 与 Start 同一把锁：并发启停时不允许交错（见 lifecycleMu 字段注释）
+	e.lifecycleMu.Lock()
+	defer e.lifecycleMu.Unlock()
+
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
@@ -769,6 +798,17 @@ func (e *Engine) Stop() {
 			}
 			e.wasapiDone = nil
 		}
+		// 占位测试音（ANY_DEVICE_TEST_TONE=1 或 WASAPI 回退）同样要等退出：
+		// 原实现只 cancel，在途 tick 可在 Stop 返回后仍调 onChunk 广播一帧，
+		// 并写已复位的 latChunkMs。
+		if e.toneDone != nil {
+			select {
+			case <-e.toneDone:
+			case <-time.After(2 * time.Second):
+				util.Logf("[音频] 等待占位测试音 goroutine 退出超时（2s），继续停止流程")
+			}
+			e.toneDone = nil
+		}
 	}
 
 	if e.device != nil {
@@ -791,6 +831,18 @@ func (e *Engine) Stop() {
 	// 不排空积压帧——Stop 场景丢帧语义可接受）；close 与入队无竞争——
 	// 设备已停、回调不再入队（Feed 前检查 isRunning，迟到帧丢弃）
 	close(e.encDone)
+	// 等编码 goroutine 真正退出，再销毁它正在使用的编码器。
+	// 原实现只 close 不等待，注释却声称「编码 goroutine 已退出」：快速
+	// Stop→Start 时旧 goroutine 仍可能在排空途中，用新一代编码器编码积压帧，
+	// 把过期时间戳喂进 latEncodeMs（进而触发自适应误降档）。
+	if e.encExited != nil {
+		select {
+		case <-e.encExited:
+		case <-time.After(2 * time.Second):
+			util.Logf("[音频] 编码 goroutine 退出超时（2s），继续停止流程")
+		}
+		e.encExited = nil
+	}
 
 	e.opusMu.Lock()
 	if e.opus != nil {
@@ -924,8 +976,11 @@ func (e *Engine) startTestTone() {
 	e.isTestTone.Store(true)
 	ctx, cancel := context.WithCancel(context.Background())
 	e.cancelGen = cancel
+	done := make(chan struct{})
+	e.toneDone = done
 
 	go func() {
+		defer close(done)
 		ticker := time.NewTicker(20 * time.Millisecond)
 		defer ticker.Stop()
 
