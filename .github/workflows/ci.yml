@@ -48,6 +48,13 @@ jobs:
       - name: go test
         run: go test -count=1 ./...
 
+      # 数据竞争只有 -race 能测出来：普通 go test 下它只表现为偶发损坏/崩溃，
+      # 抓不到根因。本仓并发面密集（hub / peer_manager / 音频采集与监督循环），
+      # 且 util 里已有专门的 ip_race_test.go——不开 -race 等于那类测试白写。
+      # 只挂 macos 一处：race 需要 cgo 与平台相关构建，三平台全开会显著拉长 CI。
+      - name: go test -race
+        run: go test -race -count=1 ./...
+
       - name: 前端 svelte-check
         working-directory: frontend
         run: bun install --frozen-lockfile && bun run check
@@ -155,6 +162,11 @@ jobs:
         run: |
           go build -tags "wails,desktop,production" -o any_device_linux_amd64 main.go
           ls -lh any_device_linux_amd64
+
+      # Linux 是 `!windows` 平台层（wasapi_other.go 等）的真实编译与运行目标，
+      # 只靠 macOS 语义近似覆盖不够。这里补跑单测；-race 仍只在 macos job 跑。
+      - name: go test（Linux 平台层的 !windows 分支）
+        run: go test -count=1 ./...
 
       - name: 无窗口冒烟（headless 环境验证服务可启动）
         run: |
