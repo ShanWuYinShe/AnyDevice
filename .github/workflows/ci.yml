@@ -22,7 +22,9 @@ concurrency:
 jobs:
   macos:
     # 音频/键鼠捕获依赖 macOS 系统框架，Wails 构建只能在 macOS runner 完成
-    runs-on: macos-latest
+    # 钉死 macos-14 而不是 macos-latest：latest 会在 GitHub 切换镜像时静默漂移，
+    # 构建环境（Xcode/SDK）随之改变；固定镜像让「同一 tag 同一产物」可复现。
+    runs-on: macos-14
     steps:
       - uses: actions/checkout@v7
         with:
