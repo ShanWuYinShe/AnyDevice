@@ -137,17 +137,22 @@ type PeerManager struct {
 	// 自动重连退避参数（测试注入短值用）：1s 起步、30s 上限
 	reconnectInitial time.Duration
 	reconnectMax     time.Duration
+	// reconnectStableAfter：连接存活达到该时长，断开后才把退避重置回起点。
+	// 低于它视为「握手成功即断」的 flapping 对端，退避继续翻倍——否则对方
+	// 崩溃循环或被异类服务占用端口时，本机会以约 1 次/秒的节奏无限重拨。
+	reconnectStableAfter time.Duration
 }
 
 func NewPeerManager(disc *discovery.Service, hub *Hub) *PeerManager {
 	return &PeerManager{
-		discovery:        disc,
-		hub:              hub,
-		mappings:         make(map[string]*PeerMappingState),
-		conns:            make(map[string]*peerConnection),
-		retries:          make(map[string]*peerRetry),
-		reconnectInitial: time.Second,
-		reconnectMax:     30 * time.Second,
+		discovery:            disc,
+		hub:                  hub,
+		mappings:             make(map[string]*PeerMappingState),
+		conns:                make(map[string]*peerConnection),
+		retries:              make(map[string]*peerRetry),
+		reconnectInitial:     time.Second,
+		reconnectMax:         30 * time.Second,
+		reconnectStableAfter: 10 * time.Second,
 	}
 }
 
@@ -622,12 +627,25 @@ func (pm *PeerManager) connectAndLoop(sessionCtx context.Context, peerID, target
 			continue
 		}
 
+		// 连接存活起点：runPeerConnection 会一直阻塞到连接结束，
+		// 用它统计本次连接实际跑了多久（决定断开后是否重置退避）。
+		connectedAt := time.Now()
 		if !pm.runPeerConnection(sessionCtx, peerID, target, conn, latency) {
 			return
 		}
-		// 连接中断但映射仍开启：重置退避（对端往往很快恢复）后重连
-		backoff = pm.reconnectInitial
+		if pm.resetBackoffAfterDisconnect(time.Since(connectedAt)) {
+			backoff = pm.reconnectInitial
+		}
 	}
+}
+
+// resetBackoffAfterDisconnect 判断一次连接断开后是否把退避重置回起点。
+//
+// 只有「存活够久」的连接才算恢复正常，重置回 1s；握手成功但立刻断开的
+// flapping 对端（崩溃循环、端口被异类服务占用）不重置，让退避继续翻倍，
+// 否则每轮都会被拉回 1s，形成约 1 次/秒的无限拨号与日志风暴。
+func (pm *PeerManager) resetBackoffAfterDisconnect(lifetime time.Duration) bool {
+	return lifetime >= pm.reconnectStableAfter
 }
 
 // buildDialer 解析 target 并构造出站拨号器。

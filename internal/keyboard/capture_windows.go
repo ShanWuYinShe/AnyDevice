@@ -233,6 +233,8 @@ func runEventCapture(ctx context.Context, emit func(KeyEvent)) bool {
 		defer close(hookExited)
 		// 低级钩子要求常驻消息循环，必须独占 OS 线程
 		runtime.LockOSThread()
+		// 与 darwin 实现对称：线程独占必须配对释放（见 mouse/capture_windows.go 同处说明）
+		defer runtime.UnlockOSThread()
 		mod, _, _ := procGetModuleHandleW.Call(0)
 		hhk, _, _ := procSetWindowsHookExW.Call(
 			wH_KEYBOARD_LL, kbHookProcRef, mod, 0)
