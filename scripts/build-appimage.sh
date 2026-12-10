@@ -14,7 +14,7 @@ ARCH="${ARCH:-amd64}"
 case "$ARCH" in
     amd64) LD_ARCH="x86_64" ;;
     arm64) LD_ARCH="aarch64" ;;
-    *) echo "不支持的架构: $ARCH（可用 amd64/arm64）"; exit 1 ;;
+    *) echo "不支持的架构: ${ARCH}（可用 amd64/arm64）"; exit 1 ;;
 esac
 # 同 build.sh：兜底不能挂在管道后（sed 恒成功，永不触发）
 VERSION=$(git describe --tags --always --dirty 2>/dev/null | sed 's/^v//')

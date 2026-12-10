@@ -33,7 +33,7 @@ curl -fsSL --max-time 300 -H "Authorization: Bearer $TOKEN" \
 echo ">>> 校验 sha256..."
 ACTUAL=$(shasum -a 256 "$TMP/opus.tar.gz" | awk '{print $1}')
 [ "$ACTUAL" = "$BOTTLE_SHA256" ] || {
-    echo "sha256 不匹配：期望 $BOTTLE_SHA256，实得 $ACTUAL"; exit 1
+    echo "sha256 不匹配：期望 ${BOTTLE_SHA256}，实得 ${ACTUAL}"; exit 1
 }
 
 echo ">>> 解包并提取 libopus.a..."
@@ -49,7 +49,7 @@ lipo -info "$OUT_DIR/libopus.a"
 ARCHS=$(lipo -archs "$OUT_DIR/libopus.a")
 case "$ARCHS" in
     *x86_64*) ;;
-    *) echo "架构不符：$ARCHS（期望 x86_64）"; exit 1 ;;
+    *) echo "架构不符：${ARCHS}（期望 x86_64）"; exit 1 ;;
 esac
 
 echo ">>> 校验关键符号..."
