@@ -155,7 +155,7 @@ func TestEncodeLoopExitsOnStop(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		e.encodeLoop(e.encQueue, e.encDone)
+		e.encodeLoop(e.encQueue, e.encDone, make(chan struct{}))
 	}()
 
 	close(e.encDone)

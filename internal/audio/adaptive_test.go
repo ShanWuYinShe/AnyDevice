@@ -288,7 +288,7 @@ func TestEngineAdaptiveDowngrade(t *testing.T) {
 	e.encQueue = make(chan queuedFrame, 8)
 	e.encDone = make(chan struct{})
 	e.isRunning.Store(true)
-	go e.encodeLoop(e.encQueue, e.encDone)
+	go e.encodeLoop(e.encQueue, e.encDone, make(chan struct{}))
 	defer func() {
 		e.isRunning.Store(false)
 		close(e.encDone)
