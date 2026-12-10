@@ -19,7 +19,9 @@ permissions:
 
 jobs:
   build-macos:
-    runs-on: macos-latest
+    # 与 ci.yml 的 macos job 保持同一镜像：发布产物必须在与 CI 验证相同的
+    # Xcode/SDK 上构建，否则「CI 绿了但发布包有差异」无从判断来源。
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v7
         with:
