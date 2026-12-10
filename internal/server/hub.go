@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"any_device/internal/audio"
+	"any_device/internal/util"
 
 	"github.com/gorilla/websocket"
 )
@@ -143,6 +144,9 @@ func NewHub(onSubsChanged func(sysAudioSubs, micAudioSubs, mouseSubs, keyboardSu
 }
 
 func (h *Hub) Run() {
+	// hub 是全部 WS 订阅的中枢：这里 panic 会带走整个进程（桌面应用直接闪退）。
+	// 隔离后进程存活，日志里有堆栈可查；订阅通道失效由上层/用户重连暴露。
+	defer util.RecoverGoroutine("hub.Run")
 	for {
 		select {
 		case client := <-h.register:
