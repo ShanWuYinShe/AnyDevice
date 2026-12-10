@@ -22,7 +22,12 @@ concurrency:
 jobs:
   macos:
     # 音频/键鼠捕获依赖 macOS 系统框架，Wails 构建只能在 macOS runner 完成
-    runs-on: macos-latest
+    # 钉死镜像而不是 macos-latest：latest 会随 GitHub 切换默认镜像而改变
+    # Xcode/SDK，同一 tag 在前后两天可能构建出不同产物。
+    # macos-26 就是当前 latest 指向的镜像（官方 runner 文档的 arm64 表格里
+    # macos-latest 与 macos-26 指向同一份 Readme），所以这一步不改任何行为，
+    # 只是把「隐式跟随」变成「显式固定」。镜像升级要手动改这一行。
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v7
         with:
