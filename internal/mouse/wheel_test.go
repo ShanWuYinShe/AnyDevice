@@ -111,3 +111,34 @@ func TestWheelDeltaZero(t *testing.T) {
 		t.Fatalf("零增量应返回 0，实际 %d", got)
 	}
 }
+
+// TestWheelDeltaNotchClamp notch 分支函数内钳制：与 line 分支同口径
+// （单事件上限 500 行当量 = 60000 notch 单位），超限输入被钳制、正常输入不变。
+// 此前 notch 分支无上限，仅靠调用方 peer_manager 的 ±10000 粗钳兜底。
+func TestWheelDeltaNotchClamp(t *testing.T) {
+	// Windows 注入端（notch 原值返回）：超限钳到 ±60000，正常值不变
+	accum := 0
+	if got := WheelDeltaForLocal(WheelUnitNotch, 100000, "windows", "windows", &accum); got != wheelMaxLines*wheelDelta {
+		t.Fatalf("Windows notch 超大正增量应钳到 %d，实际 %d", wheelMaxLines*wheelDelta, got)
+	}
+	if got := WheelDeltaForLocal(WheelUnitNotch, -100000, "windows", "windows", &accum); got != -wheelMaxLines*wheelDelta {
+		t.Fatalf("Windows notch 超大负增量应钳到 %d，实际 %d", -wheelMaxLines*wheelDelta, got)
+	}
+	if got := WheelDeltaForLocal(WheelUnitNotch, 360, "windows", "windows", &accum); got != 360 {
+		t.Fatalf("Windows notch 正常增量不应被改变，实际 %d", got)
+	}
+	// macOS 注入端（notch 累积换算成行）：超限钳到 500 行当量，输出不超过 500 行
+	accum = 0
+	if got := WheelDeltaForLocal(WheelUnitNotch, 100000, "darwin", "windows", &accum); got != wheelMaxLines {
+		t.Fatalf("macOS notch 超大增量应钳到 %d 行，实际 %d 行（余量 %d）", wheelMaxLines, got, accum)
+	}
+	accum = 0
+	if got := WheelDeltaForLocal(WheelUnitNotch, -100000, "darwin", "windows", &accum); got != -wheelMaxLines {
+		t.Fatalf("macOS notch 超大负增量应钳到 %d 行，实际 %d 行（余量 %d）", -wheelMaxLines, got, accum)
+	}
+	// 正常输入换算不变：一格 = 1 行
+	accum = 0
+	if got := WheelDeltaForLocal(WheelUnitNotch, 120, "darwin", "windows", &accum); got != 1 {
+		t.Fatalf("macOS notch 一格应换算成 1 行，实际 %d", got)
+	}
+}

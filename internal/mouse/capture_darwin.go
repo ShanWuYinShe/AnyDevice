@@ -244,13 +244,29 @@ func SimulateAbsolute(normX, normY float64) {
 	C.sim_mouse_to(C.double(targetX), C.double(targetY))
 }
 
-func SimulateButton(btn string, down bool) {
-	b := 1
-	if btn == "right" {
-		b = 2
+// darwinButtonCode 把标准按钮名映射为 sim_mouse_btn 的整数码（1=左 2=右 3=中）。
+// 抽为纯函数便于单测白名单判定；未知按钮返回 ok=false。
+func darwinButtonCode(btn string) (int, bool) {
+	switch btn {
+	case "left":
+		return 1, true
+	case "right":
+		return 2, true
+	case "middle":
+		return 3, true
+	default:
+		return 0, false
 	}
-	if btn == "middle" {
-		b = 3
+}
+
+func SimulateButton(btn string, down bool) {
+	b, ok := darwinButtonCode(btn)
+	if !ok {
+		// 白名单兜底：上游仅对空 Button 做回退，非空未知字符串（如 "back"、
+		// 大小写变体）会原样到达此处。此前默认映射左键会误击左键；与
+		// Windows 实现（未知按钮 flag=0 不发事件）对齐，记日志后不注入。
+		util.Logf("[鼠标执行] 收到未知按钮 %q，已忽略（down=%v）\n", btn, down)
+		return
 	}
 	d := 0
 	if down {

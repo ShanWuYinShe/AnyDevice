@@ -13,6 +13,9 @@ const (
 	WheelUnitNotch = "notch"
 	WheelUnitLine  = "line"
 	wheelDelta     = 120
+	// wheelMaxLines 单事件滚动上限（行当量），line 与 notch 两分支共用同一口径：
+	// 无论对端单位如何换算，单事件输出都不超过 500 行当量。
+	wheelMaxLines = 500
 )
 
 // WheelDeltaForLocal 把对端滚轮增量换算成本机注入端期望的单位：
@@ -42,6 +45,18 @@ func WheelDeltaForLocal(unit string, raw int, localOS, peerOS string, accum *int
 		return raw
 	}
 	if unit == WheelUnitNotch {
+		// 函数内钳制（与 line 分支同口径，500 行当量）：此前 notch 两条子分支
+		// 均无上限，仅靠调用方 peer_manager 按对端原生单位钳 ±10000 兜底；
+		// 调用方改错、无钳制的其他调用方或单位标注错误时单事件可直达本机注入端。
+		// 双重钳制分工：调用方按对端原生单位粗钳（协议层防线），本函数按
+		// 输出单位保证绝对上限（换算层防线），任一层被绕过另一层仍有界，
+		// 且本函数可独立安全、不依赖调用方纪律。正常滚动（≤数格、触控板
+		// 细分增量）远低于上限，不受影响。
+		if maxNotch := wheelMaxLines * wheelDelta; raw > maxNotch {
+			raw = maxNotch
+		} else if raw < -maxNotch {
+			raw = -maxNotch
+		}
 		if localOS == "darwin" {
 			if accum == nil {
 				return 0
@@ -56,22 +71,20 @@ func WheelDeltaForLocal(unit string, raw int, localOS, peerOS string, accum *int
 	}
 	// line 单位
 	if localOS == "windows" {
-		// 防异常/恶意对端：单事件最多 500 行（正常滚动远小于此）
-		const maxLines = 500
-		if raw > maxLines {
-			raw = maxLines
-		} else if raw < -maxLines {
-			raw = -maxLines
+		// 防异常/恶意对端：单事件最多 wheelMaxLines 行（正常滚动远小于此）
+		if raw > wheelMaxLines {
+			raw = wheelMaxLines
+		} else if raw < -wheelMaxLines {
+			raw = -wheelMaxLines
 		}
 		return raw * wheelDelta
 	}
 	// darwin/linux 注入端按行注入：同样加单事件上限（此前原值直传，
 	// 异常对端一次最多可注入 10000 行），与上方 Windows 分支同口径
-	const maxLines = 500
-	if raw > maxLines {
-		raw = maxLines
-	} else if raw < -maxLines {
-		raw = -maxLines
+	if raw > wheelMaxLines {
+		raw = wheelMaxLines
+	} else if raw < -wheelMaxLines {
+		raw = -wheelMaxLines
 	}
 	return raw
 }
