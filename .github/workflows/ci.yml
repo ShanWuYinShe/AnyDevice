@@ -87,22 +87,30 @@ jobs:
           -ldflags "-s -w -extldflags '-framework UniformTypeIdentifiers'"
           -o /dev/null main.go
 
-      - name: 校验 vendored libopus（macos-amd64）与官方 bottle 一致
-        # 可复现性守护：仓库里的 x86_64 静态库必须能由 scripts/fetch-libopus-amd64.sh
-        # 从 Homebrew 官方 bottle 重新生成（sha256 校验内建于脚本）。
-        # 不一致说明仓库里的库被手工替换过，需用脚本产物更新。
+      - name: 校验 vendored libopus（两个 macOS 架构）与官方 bottle 一致
+        # 可复现性守护：仓库里的静态库必须能由 scripts/fetch-libopus.sh 从
+        # Homebrew 官方 bottle 逐字节重建（bottle sha256 校验内建于脚本）。
+        # 两个架构都要验——此前只验 amd64，arm64 是「本机 brew 目录直接拷」的
+        # 不可复现来源（审计 M1）。不一致说明被手工替换过，需用脚本产物更新。
         run: |
           set -e
-          ./scripts/fetch-libopus-amd64.sh "$RUNNER_TEMP/opus-amd64"
-          if cmp -s "$RUNNER_TEMP/opus-amd64/libopus.a" third_party/libopus/macos-amd64/libopus.a; then
-            echo "✅ vendored macos-amd64/libopus.a 与官方 bottle 产物一致"
-          else
-            echo "::error::vendored macos-amd64/libopus.a 与官方 bottle 产物不一致"
-            echo "本地手工编译的库不可复现，请用 CI artifact 或脚本产物替换："
-            echo "  ./scripts/fetch-libopus-amd64.sh third_party/libopus/macos-amd64"
-            ls -la third_party/libopus/macos-amd64/libopus.a "$RUNNER_TEMP/opus-amd64/libopus.a"
-            exit 1
-          fi
+          for ARCH in arm64 amd64; do
+            ./scripts/fetch-libopus.sh "$ARCH" "$RUNNER_TEMP/opus-$ARCH"
+            if cmp -s "$RUNNER_TEMP/opus-$ARCH/libopus.a" "third_party/libopus/macos-$ARCH/libopus.a"; then
+              echo "✅ vendored macos-$ARCH/libopus.a 与官方 bottle 产物一致"
+            else
+              echo "::error::vendored macos-$ARCH/libopus.a 与官方 bottle 产物不一致"
+              echo "手工编译/本机拷贝的库不可复现，请用脚本产物替换："
+              echo "  ./scripts/fetch-libopus.sh $ARCH third_party/libopus/macos-$ARCH"
+              ls -la "third_party/libopus/macos-$ARCH/libopus.a" "$RUNNER_TEMP/opus-$ARCH/libopus.a"
+              exit 1
+            fi
+          done
+
+      - name: 校验 vendored 二进制指纹（含无法重建的 win64）
+        # win64 是 mingw 交叉编译产物、来源不可重建（第三方 README 已注明）。
+        # 至少用 SHA256SUMS 锁住内容：任何静默替换都会在这里变红。
+        run: (cd third_party/libopus && shasum -a 256 -c SHA256SUMS)
 
       - name: 打包 AnyDevice.app（arm64 + amd64 + universal）
         # build.sh 会做：前端构建（幂等）→ .app 组装（Info.plist 注入版本/

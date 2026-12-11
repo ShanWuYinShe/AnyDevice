@@ -22,7 +22,7 @@ go build -tags wails,desktop,production \
 - **无标签 `go build` 会回退成浏览器 `--app` 独立窗口模式**（`desktop_browser.go`；macOS 无 Chrome/Edge 时回退 `webview_go`/WKWebView），只适合调试，别当发布态验证。
 - macOS 架构由 `MAC_ARCH=arm64|amd64|universal` 选择；版本号取自 `git describe --tags`（tag 即版本，不用改文件）。
 - 四个脚本：`build.sh`（macOS .app + Windows 交叉编译）、`build-appimage.sh`（Linux AppImage）、
-  `fetch-libopus-amd64.sh`（从 Homebrew bottle 重建 macOS amd64 静态库，CI 校验可复现性）、
+  `fetch-libopus.sh`（按架构 arm64/amd64 从 Homebrew bottle 重建 macOS 静态库，CI 校验可复现性）、
   `smoke.sh`（无 tag 二进制 + 真实进程的服务冒烟，CI 的 Linux job 调用）。
   另有 `build-frontend.sh`（前端构建的唯一入口，见下条）。
 
