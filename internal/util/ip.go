@@ -278,28 +278,39 @@ func IsLocalIP(ipStr string) bool {
 		ipStr = host
 	}
 	ipStr = strings.Trim(ipStr, "[]")
-	if ipStr == "" || ipStr == "localhost" || ipStr == "127.0.0.1" || ipStr == "::1" || strings.HasPrefix(ipStr, "127.") {
+	// 空串与 localhost 沿用既有语义（视作本机）；其余输入必须先通过
+	// ParseIP 校验才能判定——此前在解析前用 "127." 前缀捷径返回 true，
+	// 会把 "127.evil.com" 这类非 IP 字符串误判为本机。
+	if ipStr == "" || ipStr == "localhost" {
 		return true
 	}
-	parsed := net.ParseIP(ipStr)
-	if parsed != nil && (parsed.IsLoopback() || parsed.IsUnspecified()) {
+	// zone（%接口名）仅 IPv6 有意义，ParseIP 不接受，判定前先剥掉；
+	// 之后全部以 parsed.String() 的规范形式（小写、压缩写法）比较，
+	// 两端先各自 ParseIP 再比 String()，使 "FE80::1" 能与本机表中的
+	// "fe80::1" 匹配，此前用原始字符串直接比较必然不匹配。
+	hostPart := ipStr
+	if i := strings.LastIndexByte(hostPart, '%'); i >= 0 {
+		hostPart = hostPart[:i]
+	}
+	parsed := net.ParseIP(hostPart)
+	if parsed == nil {
+		return false
+	}
+	if parsed.IsLoopback() || parsed.IsUnspecified() {
 		return true
 	}
+	normalized := parsed.String()
 	for _, info := range GetAllIPs() {
-		if info.IP == ipStr {
+		if ip := net.ParseIP(info.IP); ip != nil && ip.String() == normalized {
 			return true
 		}
 	}
 
 	// 本机 IPv6 匹配：GetAllIPs 只含 IPv4，IPv6 直连访问（如 fe80:: 链路
-	// 本地地址）此前会被误判为外部对端。zone（%接口）两侧归一化后比较
-	trimmed := ipStr
-	if i := strings.LastIndexByte(trimmed, '%'); i >= 0 {
-		trimmed = trimmed[:i]
-	}
-	if strings.Contains(trimmed, ":") {
+	// 本地地址）此前会被误判为外部对端。
+	if strings.Contains(normalized, ":") {
 		for _, v6 := range localIPv6Snapshot() {
-			if v6 == trimmed || v6 == ipStr {
+			if ip := net.ParseIP(v6); ip != nil && ip.String() == normalized {
 				return true
 			}
 		}
