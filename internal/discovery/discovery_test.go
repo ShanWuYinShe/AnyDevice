@@ -476,3 +476,59 @@ func TestMultiNICReconcileKeepsOnline(t *testing.T) {
 		t.Fatal("expected peer kept online by active connection on secondary NIC")
 	}
 }
+
+// TestAddManualPeerBareIP 回归手动添加裸 IP：此前实现以是否含冒号判断
+// 是否已带端口，裸 IPv6 一律走 SplitHostPort 而必然失败，与裸 IPv4
+// 自动补默认端口的行为不一致。
+func TestAddManualPeerBareIP(t *testing.T) {
+	s := NewService(8080, "192.168.1.100", DeviceCapabilities{})
+
+	// 裸回环 IPv6（含带括号形式）：必须被拒，且应是走到「拒绝本机地址」
+	// 而非解析失败——下面的公网裸 IPv6 能成功入库，证明纯 IP 已解析并
+	// 通过端口/IP 校验到达本机校验；两者均返回 nil 且不入表。
+	if p := s.AddManualPeer("::1", "Self"); p != nil {
+		t.Fatalf("expected bare ::1 rejected as local, got %+v", p)
+	}
+	if p := s.AddManualPeer("[::1]", "Self"); p != nil {
+		t.Fatalf("expected bracketed bare [::1] rejected as local, got %+v", p)
+	}
+	if peers := s.GetPeers(); len(peers) != 0 {
+		t.Fatalf("expected no peer after rejecting loopback, got %+v", peers)
+	}
+
+	// 公网裸 IPv6：按协议族补默认端口并加方括号后入库。
+	p := s.AddManualPeer("2001:db8::1", "外部 IPv6")
+	if p == nil {
+		t.Fatal("expected bare public IPv6 manual peer")
+	}
+	if p.Target != "[2001:db8::1]:8080" {
+		t.Fatalf("expected target [2001:db8::1]:8080, got %s", p.Target)
+	}
+	if p.IP != "2001:db8::1" || p.Port != 8080 {
+		t.Fatalf("expected ip/port 2001:db8::1/8080, got %s/%d", p.IP, p.Port)
+	}
+
+	// 裸 IPv4 既有路径不回归：自动补默认端口。
+	p4 := s.AddManualPeer("192.168.1.105", "裸 IPv4")
+	if p4 == nil || p4.Target != "192.168.1.105:8080" {
+		t.Fatalf("expected bare IPv4 target 192.168.1.105:8080, got %+v", p4)
+	}
+
+	// host:port 既有路径不回归（IPv4 与带方括号 IPv6 各一，端口原样保留）。
+	p4p := s.AddManualPeer("192.168.1.106:9999", "IPv4 带端口")
+	if p4p == nil || p4p.Target != "192.168.1.106:9999" || p4p.Port != 9999 {
+		t.Fatalf("expected IPv4 host:port preserved, got %+v", p4p)
+	}
+	p6p := s.AddManualPeer("[2001:db8::2]:9999", "IPv6 带端口")
+	if p6p == nil || p6p.Target != "[2001:db8::2]:9999" || p6p.IP != "2001:db8::2" || p6p.Port != 9999 {
+		t.Fatalf("expected bracketed IPv6 host:port preserved, got %+v", p6p)
+	}
+
+	// 端口范围校验沿用既有语义，不因裸 IP 修复而放宽。
+	if p := s.AddManualPeer("[2001:db8::3]:0", "Bad"); p != nil {
+		t.Fatalf("expected port 0 rejected, got %+v", p)
+	}
+	if p := s.AddManualPeer("[2001:db8::3]:70000", "Bad"); p != nil {
+		t.Fatalf("expected port 70000 rejected, got %+v", p)
+	}
+}

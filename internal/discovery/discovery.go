@@ -807,7 +807,14 @@ func (s *Service) AddManualPeer(target string, name string) *DiscoveredPeer {
 	defer s.mu.Unlock()
 
 	target = strings.TrimSpace(target)
-	if !strings.Contains(target, ":") {
+	// 先把输入按纯 IP 解析（含裸 IPv6 与 [IPv6] 形式）：是纯 IP 就用
+	// JoinHostPort 按协议族补默认端口（IPv6 自动加方括号），否则再走
+	// 下面的 host:port 解析路径。此前以「是否含冒号」判断是否已带端口，
+	// 裸 IPv6 含冒号会被当作已带端口送进 SplitHostPort 而必然失败
+	// （too many colons / missing port），与裸 IPv4 能自动补端口不一致。
+	if parsed := net.ParseIP(strings.Trim(target, "[]")); parsed != nil {
+		target = net.JoinHostPort(parsed.String(), strconv.Itoa(s.port))
+	} else if !strings.Contains(target, ":") {
 		target = target + fmt.Sprintf(":%d", s.port)
 	}
 
