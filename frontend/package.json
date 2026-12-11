@@ -7,6 +7,7 @@
     "dev": "vite",
     "check": "svelte-check --threshold error",
     "test:worklet": "bun scripts/validate-worklet.mjs",
+    "test:ws": "bun scripts/validate-ws-backoff.mjs",
     "build": "vite build && node -e \"require('fs').writeFileSync('../internal/web/dist/.gitkeep','')\""
   },
   "dependencies": {
