@@ -19,6 +19,9 @@ concurrency:
   group: CI-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   macos:
     # 音频/键鼠捕获依赖 macOS 系统框架，Wails 构建只能在 macOS runner 完成
@@ -29,15 +32,16 @@ jobs:
     # 只是把「隐式跟随」变成「显式固定」。镜像升级要手动改这一行。
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7
         with:
           go-version: stable
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6  # v2
 
       - name: gofmt 检查
         run: test -z "$(gofmt -l main.go internal/)" || { gofmt -l main.go internal/; exit 1; }
@@ -117,7 +121,7 @@ jobs:
           done
 
       - name: 上传 macOS 包
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: AnyDevice_macOS
           path: dist/AnyDevice_macOS_*.app
@@ -127,11 +131,12 @@ jobs:
     # Windows 平台层（钩子/SendInput/键码表）为纯 syscall，交叉编译即可验证
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7
         with:
           go-version: stable
 
@@ -144,15 +149,16 @@ jobs:
     # Linux 可执行文件——这是判断「Linux 能否出原生窗口包」的事实依据。
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7
         with:
           go-version: stable
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6  # v2
 
       - name: 安装 GTK/WebKitGTK/Opus 构建依赖
         run: |
@@ -198,7 +204,7 @@ jobs:
         run: ./scripts/smoke.sh 18095
 
       - name: 上传 Linux amd64 包
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: AnyDevice_linux_amd64
           path: any_device_linux_amd64
@@ -239,7 +245,7 @@ jobs:
           exit 1
 
       - name: 上传 AppImage
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: AnyDevice_linux_AppImage
           path: bin/*.AppImage
@@ -250,11 +256,12 @@ jobs:
     # 依赖在 amd64 runner 上装不全，原生 runner 更可靠）
     runs-on: ubuntu-22.04-arm
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7
         with:
           go-version: stable
 
@@ -286,7 +293,7 @@ jobs:
           exit 1
 
       - name: 上传 Linux arm64 包
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: AnyDevice_linux_arm64
           path: any_device_linux_arm64
@@ -299,11 +306,12 @@ jobs:
     # + 服务启停冒烟（-no-ui 起服务 → /api/status 200 → 进程存活 → 清理）
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7
         with:
           go-version: stable
 
@@ -322,7 +330,7 @@ jobs:
       # dist 只有 .gitkeep 时 go build 仍然成功，缺前端只会在运行时根路径
       # 返回目录列表页（无界面）；
       # 这里构建并断言，确保 CI 打出的 Windows 包里真的带界面。
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6  # v2
       - name: 构建前端（嵌入 internal/web/dist）
         shell: bash
         run: ./scripts/build-frontend.sh
@@ -372,7 +380,7 @@ jobs:
           ls -lh "$OUT"
 
       - name: 上传 Windows 包
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: AnyDevice_windows_amd64
           path: AnyDevice_*_windows_amd64/
