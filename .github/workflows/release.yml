@@ -85,8 +85,17 @@ jobs:
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6  # v2
 
-      - name: 校验 vendored libopus（macos-amd64）
-        run: ./scripts/fetch-libopus-amd64.sh "$RUNNER_TEMP/opus" && cmp -s "$RUNNER_TEMP/opus/libopus.a" third_party/libopus/macos-amd64/libopus.a
+      # 发布产物里两个 macOS 架构都会被打包，因此两个都要能由官方 bottle 重建；
+      # 再加 SHA256SUMS 覆盖无法重建的 win64，防止静默替换。
+      - name: 校验 vendored libopus（两个 macOS 架构 + 指纹）
+        run: |
+          set -e
+          for ARCH in arm64 amd64; do
+            ./scripts/fetch-libopus.sh "$ARCH" "$RUNNER_TEMP/opus-$ARCH"
+            cmp -s "$RUNNER_TEMP/opus-$ARCH/libopus.a" "third_party/libopus/macos-$ARCH/libopus.a"
+            echo "✅ macos-$ARCH/libopus.a 与官方 bottle 一致"
+          done
+          (cd third_party/libopus && shasum -a 256 -c SHA256SUMS)
 
       - name: 构建三种架构 .app
         run: |

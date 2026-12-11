@@ -6,8 +6,11 @@
 | :--- | :--- | :--- | :--- |
 | `include/opus/` | 共用头文件 | Xiph libopus | 与 win64 库配套（所用 API 自 1.0 起稳定） |
 | `win64/libopus.a` | Windows x86_64 | mingw 交叉编译静态库 | — |
-| `macos-arm64/libopus.a` | macOS arm64 | Homebrew opus 1.6.1 bottle 的 `lib/libopus.a` | 1.6.1 |
-| `macos-amd64/libopus.a` | macOS x86_64 | Homebrew opus 1.6.1 sonoma bottle 的 `lib/libopus.a`，由 `scripts/fetch-libopus-amd64.sh` 提取（sha256 校验） | 1.6.1 |
+| `macos-arm64/libopus.a` | macOS arm64 | Homebrew opus 1.6.1 `arm64_sequoia` bottle 的 `lib/libopus.a`，由 `scripts/fetch-libopus.sh arm64` 提取（sha256 校验） | 1.6.1 |
+| `macos-amd64/libopus.a` | macOS x86_64 | Homebrew opus 1.6.1 `sonoma` bottle 的 `lib/libopus.a`，由 `scripts/fetch-libopus.sh amd64` 提取（sha256 校验） | 1.6.1 |
+
+三个 `.a` 的 sha256 记录在 `SHA256SUMS`，CI 与 release 都会校验；win64 来源不可重建，
+靠这份指纹防止静默替换。
 
 链接方式见 `internal/audio/opus_encoder.go` 的 cgo 指令：
 
@@ -36,17 +39,22 @@ libopus 为 BSD-3-Clause，见 `COPYING` / `AUTHORS`。二进制分发（.app / 
 （`opus_encoder_create/ctl/encode_float`、`opus_decoder_create/decode_float` 等）。
 
 macOS 两个架构的库都必须来自 Homebrew 官方 bottle（保证版本与编译选项一致），
-不要手工编译：
+不要手工编译、也不要直接 `cp` 本机 brew 目录里的文件——那样的产物来源不可追溯，
+CI 会因为对不上 bottle 而失败：
 
 ```bash
-# arm64：从本机 Homebrew 安装目录取（brew install opus）
-cp "$(brew --prefix opus)/lib/libopus.a" third_party/libopus/macos-arm64/libopus.a
-
-# amd64：从官方 bottle 提取（脚本内含 sha256 校验，CI 也会校验一致性）
-./scripts/fetch-libopus-amd64.sh third_party/libopus/macos-amd64
+# 两个架构都用同一脚本从官方 bottle 提取（内含 bottle sha256 校验）
+./scripts/fetch-libopus.sh arm64 third_party/libopus/macos-arm64
+./scripts/fetch-libopus.sh amd64 third_party/libopus/macos-amd64
 ```
 
-CI 的 macos job 会重新跑一次提取并与仓库中的文件比对，不一致即失败——
+替换后同步更新 `SHA256SUMS`：
+
+```bash
+(cd third_party/libopus && shasum -a 256 macos-arm64/libopus.a macos-amd64/libopus.a win64/libopus.a > SHA256SUMS)
+```
+
+CI 的 macos job 会按架构重新提取并与仓库中的文件比对（arm64/amd64 两个都验），不一致即失败——
 防止手工编译的不可复现产物混入仓库。升级 opus 版本时同步更新脚本里的
 URL/sha256（取自 https://formulae.brew.sh/api/formula/opus.json 的
 `bottle.stable.files`）。
