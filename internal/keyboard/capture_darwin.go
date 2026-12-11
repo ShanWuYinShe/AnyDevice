@@ -430,6 +430,18 @@ func SimulateKey(keyName string, down bool) {
 	simMu.Lock()
 	defer simMu.Unlock()
 
+	// 先校验后记账（与 Windows 实现一致）：未知键名不得写入 activeKeys/activeFlags
+	// 污染模拟状态（此前先记账后校验，未知键按下会残留在 activeKeys 直到
+	// 对端抬起或 ReleaseAll）。modifierFlagByName 的全部键名均在 darwinKeyMap
+	// 内（有单测守卫），先校验不会漏掉任何合法修饰键的修饰位更新。
+	code, exists := darwinKeyMap[keyName]
+	if !exists {
+		if down {
+			util.Logf("[键盘执行] 收到未映射按键 %s，已忽略\n", keyName)
+		}
+		return
+	}
+
 	if down {
 		activeKeys[keyName] = true
 	} else {
@@ -442,14 +454,6 @@ func SimulateKey(keyName string, down bool) {
 		} else {
 			activeFlags &^= f
 		}
-	}
-
-	code, exists := darwinKeyMap[keyName]
-	if !exists {
-		if down {
-			util.Logf("[键盘执行] 收到未映射按键 %s，已忽略\n", keyName)
-		}
-		return
 	}
 
 	if down {
