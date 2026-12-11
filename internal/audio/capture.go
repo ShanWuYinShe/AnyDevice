@@ -238,14 +238,27 @@ func (e *Engine) StartSupervisor() {
 	})
 }
 
+// supervisorExitTimeout 是 StopSupervisor 等待监督循环退出的上限。
+// 监督循环可能正卡在阻塞的 start()（miniaudio 初始化）里，关机时不能无限等。
+// 用 var 而非 const：单测注入更短的值，避免为验证超时让整个测试套件等 3 秒。
+var supervisorExitTimeout = 3 * time.Second
+
 // StopSupervisor 停止监督 goroutine 并等待其退出（幂等）。
 // 之后由调用方按需执行最终的 Stop() 释放资源。
+//
+// 等待带超时：原先裸等 <-e.supExited，若监督循环正卡在设备初始化里，关机路径
+// 会一直挂着（用户表现为关窗后进程不退，需要强杀）。对齐 mouse/keyboard 的
+// 3s 上限做法；超时只是让收尾继续，进程仍在退出，不会留下常驻循环。
 func (e *Engine) StopSupervisor() {
 	if !e.supStarted.Load() {
 		return
 	}
 	e.supStopOnce.Do(func() { close(e.supDone) })
-	<-e.supExited
+	select {
+	case <-e.supExited:
+	case <-time.After(supervisorExitTimeout):
+		util.Logf("[音频] %s 监督循环退出超时（%s），继续停止流程", e.kindName(), supervisorExitTimeout)
+	}
 }
 
 // supervise 是采集设备的唯一启停决策者：订阅数 > 0 → 启动采集；
