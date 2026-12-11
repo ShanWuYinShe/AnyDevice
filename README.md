@@ -79,6 +79,27 @@
 
 **日志位置**：原生窗口没有控制台，日志同时写入文件——macOS `.app` 形态写入用户配置目录 `~/Library/Application Support/AnyDevice/any_device.log`（包内文件受代码签名保护，禁止写入）；Windows / 裸二进制写入可执行文件同目录的 `any_device.log`。界面底部（页脚）会显示日志实际路径。
 
+### Windows 防火墙：设备列表为空或连不上
+
+Windows Defender 防火墙默认阻止**入站**连接，而本程序依赖两条入站通道：
+
+| 用途 | 协议 / 端口 | 被拦后的表现 |
+| :--- | :--- | :--- |
+| 设备发现（UDP 广播） | `UDP 38271` | **本机设备列表为空**，但对端能看到本机（单向可见） |
+| 控制台与音频/键鼠流（HTTP + WebSocket） | `TCP 8080` | 能看到对端，但开启映射后一直是「未连接」 |
+
+首次运行 exe 时若弹出「Windows Defender 防火墙已阻止此应用的部分功能」，勾选**专用网络**并允许即可。
+已关掉弹窗或没弹窗时，用管理员 PowerShell 手动放行（把路径换成实际 exe 位置）：
+
+```powershell
+$exe = "C:\Users\<你>\dsh\any_device_portable.exe"
+netsh advfirewall firewall add rule name="AnyDevice-TCP8080" dir=in action=allow program="$exe" protocol=TCP localport=8080
+netsh advfirewall firewall add rule name="AnyDevice-UDP38271" dir=in action=allow program="$exe" protocol=UDP localport=38271
+```
+
+> 只放行其中一条会出现「一半可用」的假象：能看到对方却连不上，或连得上但列表里没有对方。
+> 排查顺序：先确认 `netstat -ano | findstr :8080` 有监听，再看防火墙规则是否生效。
+
 **更多自查项**（性能 / 与其他程序共存、音频延迟分项判断、映射无声排查）见 [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)。
 ---
 
