@@ -111,6 +111,33 @@ static void get_main_display_bounds(double* w, double* h) {
     *h = bounds.size.height;
 }
 
+// 虚拟桌面 bounds：全部活动显示器 CGDisplayBounds 的并集。
+// API 与坐标系核实（SDK CoreGraphics 头文件注释）：CGDirectDisplay.h 中
+// CGGetActiveDisplayList「Return a list of active displays」、CGDisplayBounds
+// 「Return the screen size and screen origin in global coordinates」；
+// CGEvent.h 中 CGEventGetLocation 返回同一 global display coordinates
+// （与 CGEventGetUnflippedLocation 的 lower-left 坐标系相对），故 RawX/RawY
+// 与该并集原点同系，可直接相减归一化。主屏在 global coordinates 中原点为
+// (0,0)，单屏时并集即主屏 bounds，归一化/反归一化与改前 w/h 路径逐值一致。
+// 显示器数上限 32，超出截断（并集只覆盖前 32 台，实际桌面远小于此）。
+// 取数失败时四值清零，交由 Go 层按非法 bounds 保守处理。
+static void get_virtual_display_bounds(double* x, double* y, double* w, double* h) {
+    CGDirectDisplayID displays[32];
+    uint32_t count = 0;
+    if (CGGetActiveDisplayList(32, displays, &count) != 0 || count == 0) {
+        *x = 0; *y = 0; *w = 0; *h = 0;
+        return;
+    }
+    CGRect uni = CGDisplayBounds(displays[0]);
+    for (uint32_t i = 1; i < count; i++) {
+        uni = CGRectUnion(uni, CGDisplayBounds(displays[i]));
+    }
+    *x = uni.origin.x;
+    *y = uni.origin.y;
+    *w = uni.size.width;
+    *h = uni.size.height;
+}
+
 static void sim_mouse_move(int dx, int dy) {
     CGEventRef cur = CGEventCreate(NULL);
     if (!cur) return;
@@ -224,6 +251,15 @@ func getScreenSize() (int, int) {
 	return int(w), int(h)
 }
 
+// queryVirtualBounds 平台真查：取虚拟桌面并集 bounds（见前导 get_virtual_display_bounds）；
+// 取数失败时 W/H 为 0（非法 bounds），由上层保守处理。
+// 本函数仅由 virtual_bounds.go 的 getVirtualBounds 缓存层调用，勿在事件路径直调。
+func queryVirtualBounds() DisplayBounds {
+	var x, y, w, h C.double
+	C.get_virtual_display_bounds(&x, &y, &w, &h)
+	return DisplayBounds{X: float64(x), Y: float64(y), W: float64(w), H: float64(h)}
+}
+
 func getCursor() (int, int, bool, bool, bool) {
 	var x, y C.double
 	var lDown, rDown, mDown C.int
@@ -235,8 +271,23 @@ func SimulateMove(dx, dy int) {
 	C.sim_mouse_move(C.int(dx), C.int(dy))
 }
 
-// SimulateAbsolute moves the host cursor to normalized coordinates (0.0 ~ 1.0).
+// SimulateAbsolute moves the host cursor to normalized coordinates (0.0 ~ 1.0)
+// interpreted over the local virtual desktop (union of all active displays).
+// 虚拟 bounds 不可用时回退主屏语义（SimulateAbsolutePrimary），与改前行为一致。
+// 坐标与 CGEventGetLocation 同为 global display coordinates（见前导注释）。
 func SimulateAbsolute(normX, normY float64) {
+	b := getVirtualBounds()
+	if !b.valid() {
+		SimulateAbsolutePrimary(normX, normY)
+		return
+	}
+	rawX, rawY := denormalizeFromVirtual(normX, normY, b)
+	C.sim_mouse_to(C.double(rawX), C.double(rawY))
+}
+
+// SimulateAbsolutePrimary moves the host cursor to normalized coordinates (0.0 ~ 1.0)
+// interpreted over the main display only (legacy peer semantics, pre-virtual-desktop behavior).
+func SimulateAbsolutePrimary(normX, normY float64) {
 	var w, h C.double
 	C.get_main_display_bounds(&w, &h)
 	targetX := normX * float64(w)
@@ -444,14 +495,12 @@ func runEventCapture(ctx context.Context, emit func(MouseEvent)) bool {
 				continue
 			}
 			pending = nil
-			// 回调只填了 RawX/RawY：发送前统一补全归一化坐标与屏幕尺寸
-			screenW, screenH := getScreenSize()
-			fillMouseEventGeometry(&evt, screenW, screenH)
+			// 回调只填了 RawX/RawY：发送前统一补全归一化坐标与虚拟桌面 bounds
+			fillMouseEventGeometry(&evt, getVirtualBounds())
 			emit(evt)
 		case <-ticker.C:
 			if pending != nil {
-				screenW, screenH := getScreenSize()
-				fillMouseEventGeometry(pending, screenW, screenH)
+				fillMouseEventGeometry(pending, getVirtualBounds())
 				emit(*pending)
 				pending = nil
 			}

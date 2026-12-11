@@ -153,10 +153,34 @@ const wM_MBUTTONDOWN_ = 0x0206
 const wM_MBUTTONUP_ = 0x0207
 const wM_MOUSEWHEEL_ = 0x020A
 
+// GetSystemMetrics 虚拟桌面度量索引。核实来源：本机 mingw-w64 头文件
+// winuser.h（toolchain-x86_64/.../include/winuser.h）grep 确认：
+// SM_XVIRTUALSCREEN 76、SM_YVIRTUALSCREEN 77、SM_CXVIRTUALSCREEN 78、
+// SM_CYVIRTUALSCREEN 79（与微软 GetSystemMetrics 文档一致）。主屏索引为
+// SM_CXSCREEN 0 / SM_CYSCREEN 1（同文件 3072-3073 行），仅主屏、不可用于多屏。
+const (
+	smXVirtualScreen  = 76 // SM_XVIRTUALSCREEN：虚拟桌面左上角 X（可为负）
+	smYVirtualScreen  = 77 // SM_YVIRTUALSCREEN：虚拟桌面左上角 Y（可为负）
+	smCXVirtualScreen = 78 // SM_CXVIRTUALSCREEN：虚拟桌面总宽
+	smCYVirtualScreen = 79 // SM_CYVIRTUALSCREEN：虚拟桌面总高
+)
+
 func getScreenSize() (int, int) {
 	w, _, _ := procGetSystemMetrics.Call(0) // SM_CXSCREEN
 	h, _, _ := procGetSystemMetrics.Call(1) // SM_CYSCREEN
 	return int(w), int(h)
+}
+
+// queryVirtualBounds 平台真查：取虚拟桌面包围盒（全部显示器并集）：坐标与 GetCursorPos /
+// 低级钩子同一全局坐标系（副屏在主屏左/上时原点可为负）。取数失败返回零值
+// bounds，由上层按非法 bounds 保守处理（不伪造原点）。
+// 本函数仅由 virtual_bounds.go 的 getVirtualBounds 缓存层调用，勿在事件路径直调。
+func queryVirtualBounds() DisplayBounds {
+	x, _, _ := procGetSystemMetrics.Call(smXVirtualScreen)
+	y, _, _ := procGetSystemMetrics.Call(smYVirtualScreen)
+	w, _, _ := procGetSystemMetrics.Call(smCXVirtualScreen)
+	h, _, _ := procGetSystemMetrics.Call(smCYVirtualScreen)
+	return DisplayBounds{X: float64(int32(x)), Y: float64(int32(y)), W: float64(int32(w)), H: float64(int32(h))}
 }
 
 func getCursor() (int, int, bool, bool, bool) {
@@ -280,16 +304,14 @@ func runEventCapture(ctx context.Context, emit func(MouseEvent)) bool {
 				// 钩子回调只填 RawX/RawY：按下/抬起/滚轮即时发送前同样要补全
 				// 归一化坐标，否则接收端把落点当成 (0,0)（点击跑到屏幕左上角）
 				pending = nil
-				screenW, screenH := getScreenSize()
-				fillMouseEventGeometry(&evt, screenW, screenH)
+				fillMouseEventGeometry(&evt, getVirtualBounds())
 				emit(evt)
 			default:
 				emit(evt)
 			}
 		case <-ticker.C:
 			if pending != nil {
-				screenW, screenH := getScreenSize()
-				fillMouseEventGeometry(pending, screenW, screenH)
+				fillMouseEventGeometry(pending, getVirtualBounds())
 				emit(*pending)
 				pending = nil
 			}
@@ -302,8 +324,24 @@ func SimulateMove(dx, dy int) {
 	sendMouseButton(mOUSEEVENTF_MOVE, int32(dx), int32(dy), 0)
 }
 
-// SimulateAbsolute moves the host cursor to normalized coordinates (0.0 ~ 1.0).
+// SimulateAbsolute moves the host cursor to normalized coordinates (0.0 ~ 1.0)
+// interpreted over the local virtual desktop (all displays; origin may be negative).
+// 虚拟 bounds 不可用时回退主屏语义（SimulateAbsolutePrimary），与改前行为一致。
 func SimulateAbsolute(normX, normY float64) {
+	b := getVirtualBounds()
+	if !b.valid() {
+		SimulateAbsolutePrimary(normX, normY)
+		return
+	}
+	rawX, rawY := denormalizeFromVirtual(normX, normY, b)
+	// SetCursorPos 的参数为 int：经 int32 截断传入，低 32 位即补码坐标，
+	// 负坐标（副屏在主屏左侧时）可达虚拟桌面左界。
+	procSetCursorPos.Call(uintptr(int32(rawX)), uintptr(int32(rawY)))
+}
+
+// SimulateAbsolutePrimary moves the host cursor to normalized coordinates (0.0 ~ 1.0)
+// interpreted over the primary monitor only (legacy peer semantics, pre-virtual-desktop behavior).
+func SimulateAbsolutePrimary(normX, normY float64) {
 	w, h := getScreenSize()
 	targetX := int(normX * float64(w))
 	targetY := int(normY * float64(h))
