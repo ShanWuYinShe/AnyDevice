@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write   # 创建 Release 需要
+  contents: read
 
 jobs:
   # 发布前质量门禁：与 ci.yml macos job 的代码质量检查等价（gofmt / go vet /
@@ -29,15 +29,16 @@ jobs:
   gate:
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7
         with:
           go-version: stable
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6  # v2
 
       # 照抄 ci.yml linux-build job 的依赖安装（同一行 apt 命令）：Linux 上
       # go vet / go test ./... 要编译 internal/audio 的 Linux cgo 代码
@@ -73,15 +74,16 @@ jobs:
     # Xcode/SDK 上构建，否则「CI 绿了但发布包有差异」无从判断来源。
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           fetch-depth: 0   # git describe 需要完整 tag 历史
+          persist-credentials: false
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7
         with:
           go-version: stable
 
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6  # v2
 
       - name: 校验 vendored libopus（macos-amd64）
         run: ./scripts/fetch-libopus-amd64.sh "$RUNNER_TEMP/opus" && cmp -s "$RUNNER_TEMP/opus/libopus.a" third_party/libopus/macos-amd64/libopus.a
@@ -106,7 +108,7 @@ jobs:
           done
           ls -lh ./*.zip
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: release-macos
           path: dist/*.zip
@@ -115,11 +117,12 @@ jobs:
     needs: gate
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7
         with:
           go-version: stable
 
@@ -153,7 +156,7 @@ jobs:
             go build -ldflags "$LDFLAGS" -o dist/any_device_portable.exe main.go
           ls -lh dist
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: release-windows
           path: dist/*.exe
@@ -162,11 +165,12 @@ jobs:
     needs: gate
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7
         with:
           go-version: stable
 
@@ -174,7 +178,7 @@ jobs:
       # 仓库里 dist 只有 .gitkeep，缺这步 go build 依然成功，但发布出来的
       # Linux 包打开只有一行 .gitkeep 的目录列表页（无界面）——必须在这里
       # 构建并断言 index.html 存在。
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6  # v2
 
       - name: 安装依赖
         run: |
@@ -197,7 +201,7 @@ jobs:
             -o "dist/any_device-linux-amd64" main.go
           ls -lh dist
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: release-linux
           path: dist/*
@@ -207,13 +211,16 @@ jobs:
     needs: [gate, build-macos, build-windows, build-linux]
     runs-on: ubuntu-22.04
     if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write  # 创建 Release 需要
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: 下载全部产物
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131  # v7
         with:
           path: release-assets
 
@@ -268,7 +275,7 @@ jobs:
         # v3 起原生跑在 Node 24 运行时（v2 线停在 Node 20，会被 GitHub 强制
         # 升到 Node 24 并持续报弃用注解）；v2→v3 输入接口无破坏性变更，
         # tag_name/name/body_path/files/draft/prerelease 语义不变
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60  # v3
         with:
           tag_name: ${{ github.ref_name }}
           name: AnyDevice ${{ github.ref_name }}
