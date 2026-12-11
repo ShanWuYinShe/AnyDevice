@@ -18,7 +18,57 @@ permissions:
   contents: write   # 创建 Release 需要
 
 jobs:
+  # 发布前质量门禁：与 ci.yml macos job 的代码质量检查等价（gofmt / go vet /
+  # go test / 前端 svelte-check / worklet 数值验证），在构建前先过一遍，
+  # 避免未经检查的 commit 打上 tag 后直接成为正式发布资产。
+  # 取舍：不跑 go test -race——release 追求时效，race 由 CI 的 macos job
+  # 把关（见 ci.yml 的 go test -race 步骤）；也不跑前端构建 / Wails 生产
+  # 构建 / AppImage——那是下面三个 build job 的职责，在 gate 里重复只会
+  # 拖慢发布。gate 失败时三个 build job 不会启动、publish 也不会执行，
+  # 因此不会产出任何发布资产，更不会创建 Release。
+  gate:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+
+      - uses: oven-sh/setup-bun@v2
+
+      # 照抄 ci.yml linux-build job 的依赖安装（同一行 apt 命令）：Linux 上
+      # go vet / go test ./... 要编译 internal/audio 的 Linux cgo 代码
+      # （系统 libopus），GTK3/WebKitGTK 是 linux-build 为 Wails 构建装的，
+      # 无 tag 测试未必需要，但不逐个裁剪、与 linux-build 保持同口径，
+      # 避免漏包导致门禁误报；pkg-config 是 cgo 定位系统库所必需。
+      # imagemagick 只在 ci.yml 的 AppImage 步骤里用，gate 不构建 AppImage，故不装。
+      - name: 安装 GTK/WebKitGTK/Opus 构建依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.0-dev libopus-dev pkg-config
+
+      - name: gofmt 检查
+        run: test -z "$(gofmt -l main.go internal/)" || { gofmt -l main.go internal/; exit 1; }
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test
+        run: go test -count=1 ./...
+
+      - name: 前端 svelte-check
+        working-directory: frontend
+        run: bun install --frozen-lockfile && bun run check
+
+      - name: worklet 自适应缓冲数值验证
+        working-directory: frontend
+        run: bun run test:worklet
+
   build-macos:
+    needs: gate
     # 与 ci.yml 的 macos job 保持同一镜像：发布产物必须在与 CI 验证相同的
     # Xcode/SDK 上构建，否则「CI 绿了但发布包有差异」无从判断来源。
     runs-on: macos-26
@@ -62,6 +112,7 @@ jobs:
           path: dist/*.zip
 
   build-windows:
+    needs: gate
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -108,6 +159,7 @@ jobs:
           path: dist/*.exe
 
   build-linux:
+    needs: gate
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
@@ -152,7 +204,7 @@ jobs:
 
   publish:
     # 汇总三平台产物，生成 GitHub Release（仅 tag 触发时创建，手动触发只构建）
-    needs: [build-macos, build-windows, build-linux]
+    needs: [gate, build-macos, build-windows, build-linux]
     runs-on: ubuntu-22.04
     if: startsWith(github.ref, 'refs/tags/v')
     steps:
