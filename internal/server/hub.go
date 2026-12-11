@@ -111,7 +111,10 @@ type Hub struct {
 	register          chan *Client
 	unregister        chan *Client
 	updateSubs        chan struct{}
-	mu                sync.RWMutex
+	// pongReq 应用层心跳请求：readPump 收到 {"action":"ping"} 时非阻塞投递，
+	// hub.Run 统一回 {"type":"pong"}。只投递 *Client（回给谁），消息体固定无参数。
+	pongReq chan *Client
+	mu      sync.RWMutex
 
 	totalBytesSent uint64
 	clientCount    int64
@@ -139,6 +142,7 @@ func NewHub(onSubsChanged func(sysAudioSubs, micAudioSubs, mouseSubs, keyboardSu
 		register:          make(chan *Client),
 		unregister:        make(chan *Client),
 		updateSubs:        make(chan struct{}, 8),
+		pongReq:           make(chan *Client, 64),
 		onSubsChanged:     onSubsChanged,
 	}
 }
@@ -182,6 +186,20 @@ func (h *Hub) Run() {
 
 		case <-h.updateSubs:
 			h.notifySubscribers()
+
+		case client := <-h.pongReq:
+			// 应用层心跳回复：仍只由 hub.Run 写 client.send（单写者不变量），
+			// 与其他广播分支同口径：先确认 client 仍在注册表内（未注销、send 未关闭），
+			// 再非阻塞发送，缓冲满则丢弃本次（下一次心跳会再回）。
+			msg := OutMessage{isBinary: false, data: []byte(`{"type":"pong"}`)}
+			h.mu.RLock()
+			if _, ok := h.clients[client]; ok {
+				select {
+				case client.send <- msg:
+				default:
+				}
+			}
+			h.mu.RUnlock()
 
 		case data := <-h.audioStats:
 			// 发送端延迟统计（文本消息）：只发给音频订阅客户端；
@@ -675,7 +693,7 @@ func (c *Client) readPump() {
 
 		if msgType == websocket.TextMessage {
 			var cmd struct {
-				Action   string `json:"action"` // "set_mapping"
+				Action   string `json:"action"` // "set_mapping" / "ping"（应用层心跳）
 				Audio    *bool  `json:"audio"`  // 旧协议并集开关（sys||mic）
 				SysAudio *bool  `json:"sys_audio"`
 				MicAudio *bool  `json:"mic_audio"`
@@ -692,7 +710,16 @@ func (c *Client) readPump() {
 				continue
 			}
 
-			if cmd.Action == "set_mapping" {
+			if cmd.Action == "ping" {
+				// 应用层心跳：只向 hub 投递请求，不直接写 c.send——
+				// c.send 的唯一写者必须是 hub.Run（readPump 直写会与注销时
+				// close(c.send) 竞态）。非阻塞投递：hub 忙或缓冲满时丢弃本次，
+				// 客户端下一次心跳会再试。
+				select {
+				case c.hub.pongReq <- c:
+				default:
+				}
+			} else if cmd.Action == "set_mapping" {
 				if cmd.NodeID != "" && c.hub.onNodeIdentity != nil {
 					c.hub.onNodeIdentity(c.remoteIP, cmd.NodeID, cmd.NodeName)
 				}
