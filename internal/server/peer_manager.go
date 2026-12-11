@@ -967,7 +967,14 @@ func (pm *PeerManager) runPeerConnection(sessionCtx context.Context, peerID, tar
 							mouse.SimulateScroll(delta)
 						}
 					} else {
-						mouse.SimulateAbsolute(clampUnit(evt.X), clampUnit(evt.Y))
+						// 新版对端携带虚拟桌面原点（screen_x/screen_y）：归一化坐标相对其
+						// 虚拟桌面，落到本机虚拟桌面（SimulateAbsolute）。旧版对端无原点
+						// 字段：按改前主屏语义落到本机主屏（SimulateAbsolutePrimary），行为不变。
+						if _, virtual := evt.VirtualBounds(); virtual {
+							mouse.SimulateAbsolute(clampUnit(evt.X), clampUnit(evt.Y))
+						} else {
+							mouse.SimulateAbsolutePrimary(clampUnit(evt.X), clampUnit(evt.Y))
+						}
 						if evt.Action == "down" || evt.Action == "up" {
 							btn := evt.Button
 							if btn == "" {

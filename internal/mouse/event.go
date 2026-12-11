@@ -2,7 +2,6 @@ package mouse
 
 import (
 	"context"
-	"math"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -17,34 +16,52 @@ var activeSubs int64
 
 // MouseEvent represents a normalized cursor movement or button event.
 type MouseEvent struct {
-	Type         string  `json:"type"`                  // "mouse"
-	Action       string  `json:"action"`                // "move", "down", "up", "wheel"
-	Button       string  `json:"button,omitempty"`      // "left", "right", "middle" (仅 down/up 时有效)
-	X            float64 `json:"x"`                     // Normalized X (0.0 ~ 1.0)
-	Y            float64 `json:"y"`                     // Normalized Y (0.0 ~ 1.0)
-	RawX         int     `json:"raw_x"`                 // Host screen pixel X
-	RawY         int     `json:"raw_y"`                 // Host screen pixel Y
-	ScreenWidth  int     `json:"screen_w"`              // Host screen width
-	ScreenHeight int     `json:"screen_h"`              // Host screen height
-	LeftDown     bool    `json:"left_down"`             // Left button state
-	RightDown    bool    `json:"right_down"`            // Right button state
-	MiddleDown   bool    `json:"middle_down"`           // Middle button state
-	WheelDelta   int     `json:"wheel_delta,omitempty"` // 滚轮增量（正=向上），仅 Action=="wheel" 时有效
-	WheelUnit    string  `json:"wheel_unit,omitempty"`  // 增量单位：notch(120/格) / line(行)；旧版对端为空，按对端 OS 推断
-	Timestamp    int64   `json:"timestamp"`             // Unix millisecond timestamp
+	Type         string  `json:"type"`             // "mouse"
+	Action       string  `json:"action"`           // "move", "down", "up", "wheel"
+	Button       string  `json:"button,omitempty"` // "left", "right", "middle" (仅 down/up 时有效)
+	X            float64 `json:"x"`                // Normalized X (0.0 ~ 1.0)
+	Y            float64 `json:"y"`                // Normalized Y (0.0 ~ 1.0)
+	RawX         int     `json:"raw_x"`            // Host screen pixel X
+	RawY         int     `json:"raw_y"`            // Host screen pixel Y
+	ScreenWidth  int     `json:"screen_w"`         // Host virtual-desktop width（新版=虚拟桌面总宽，旧版=主屏宽）
+	ScreenHeight int     `json:"screen_h"`         // Host virtual-desktop height（新版=虚拟桌面总高，旧版=主屏高）
+	// ScreenX/ScreenY 是发送端虚拟桌面原点在系统全局坐标中的位置（可为负，副屏在主屏左/上时）。
+	// 用指针而非 float64+omitempty：json omitempty 会省略 0 值，使「原点恰为 (0,0)」的新版
+	// 事件与旧版缺字段无法区分；非 nil 指针序列化为 0 时字段存在、nil 时省略，接收端据此
+	// 可靠区分新旧对端（旧版不带该字段时 ScreenX/ScreenY 为 nil）。
+	ScreenX    *float64 `json:"screen_x,omitempty"`    // 虚拟桌面原点 X（新版恒有，旧版缺失）
+	ScreenY    *float64 `json:"screen_y,omitempty"`    // 虚拟桌面原点 Y（新版恒有，旧版缺失）
+	LeftDown   bool     `json:"left_down"`             // Left button state
+	RightDown  bool     `json:"right_down"`            // Right button state
+	MiddleDown bool     `json:"middle_down"`           // Middle button state
+	WheelDelta int      `json:"wheel_delta,omitempty"` // 滚轮增量（正=向上），仅 Action=="wheel" 时有效
+	WheelUnit  string   `json:"wheel_unit,omitempty"`  // 增量单位：notch(120/格) / line(行)；旧版对端为空，按对端 OS 推断
+	Timestamp  int64    `json:"timestamp"`             // Unix millisecond timestamp
 }
 
-// fillMouseEventGeometry 按物理坐标与屏幕尺寸补全归一化坐标字段。
+// VirtualBounds 返回事件携带的发送端虚拟桌面 bounds。
+// ok=false 表示旧版对端（JSON 缺 screen_x/screen_y，指针为 nil）或畸形半截原点：
+// 接收端此时按改前主屏语义处理（归一化坐标只对应主屏），行为不变。
+func (e MouseEvent) VirtualBounds() (DisplayBounds, bool) {
+	if e.ScreenX == nil || e.ScreenY == nil {
+		return DisplayBounds{}, false
+	}
+	return DisplayBounds{X: *e.ScreenX, Y: *e.ScreenY, W: float64(e.ScreenWidth), H: float64(e.ScreenHeight)}, true
+}
+
+// fillMouseEventGeometry 按物理坐标与虚拟桌面 bounds 补全归一化坐标字段。
 // 钩子回调为了最快返回只填 RawX/RawY，消费循环对发出的每类事件统一在此补全：
-// 接收端 SimulateAbsolute 以 X/Y（0.0~1.0）为落点，缺了会落到 (0,0)。
-// screenW/H 非正（GetSystemMetrics 失败等）时保持零值不动，避免除零。
-func fillMouseEventGeometry(evt *MouseEvent, screenW, screenH int) {
-	if screenW <= 0 || screenH <= 0 {
+// 接收端 SimulateAbsolute 以 X/Y（0.0~1.0，相对虚拟桌面）为落点，缺了会落到 (0,0)。
+// bounds 非法（宽高非正，GetSystemMetrics/CG 取数失败）时保持零值不动，避免除零，
+// 且不填 ScreenX/ScreenY 指针，不把该事件伪装成新版虚拟桌面事件。
+func fillMouseEventGeometry(evt *MouseEvent, b DisplayBounds) {
+	if !b.valid() {
 		return
 	}
-	evt.ScreenWidth, evt.ScreenHeight = screenW, screenH
-	evt.X = float64(evt.RawX) / float64(screenW)
-	evt.Y = float64(evt.RawY) / float64(screenH)
+	evt.X, evt.Y = normalizeToVirtual(float64(evt.RawX), float64(evt.RawY), b)
+	evt.ScreenWidth, evt.ScreenHeight = int(b.W), int(b.H)
+	ox, oy := b.X, b.Y
+	evt.ScreenX, evt.ScreenY = &ox, &oy
 }
 
 // Engine captures local host mouse events and emits them to a callback.
@@ -273,12 +290,12 @@ func (e *Engine) loop(ctx context.Context) {
 				continue
 			}
 
-			screenW, screenH := getScreenSize()
-			if screenW <= 0 {
-				screenW = 1920
+			bounds := getVirtualBounds()
+			if bounds.W <= 0 {
+				bounds.W = 1920
 			}
-			if screenH <= 0 {
-				screenH = 1080
+			if bounds.H <= 0 {
+				bounds.H = 1080
 			}
 
 			x, y, lDown, rDown, mDown := getCursor()
@@ -318,25 +335,20 @@ func (e *Engine) loop(ctx context.Context) {
 				}
 			}
 
-			// Calculate normalized coordinates clamped to 0.0 ~ 1.0
-			normX := math.Max(0.0, math.Min(1.0, float64(x)/float64(screenW)))
-			normY := math.Max(0.0, math.Min(1.0, float64(y)/float64(screenH)))
-
 			evt := MouseEvent{
-				Type:         "mouse",
-				Action:       action,
-				Button:       button,
-				X:            normX,
-				Y:            normY,
-				RawX:         x,
-				RawY:         y,
-				ScreenWidth:  screenW,
-				ScreenHeight: screenH,
-				LeftDown:     lDown,
-				RightDown:    rDown,
-				MiddleDown:   mDown,
-				Timestamp:    time.Now().UnixMilli(),
+				Type:       "mouse",
+				Action:     action,
+				Button:     button,
+				RawX:       x,
+				RawY:       y,
+				LeftDown:   lDown,
+				RightDown:  rDown,
+				MiddleDown: mDown,
+				Timestamp:  time.Now().UnixMilli(),
 			}
+			// 统一按虚拟 desktop bounds 归一化（内部已钳制到 [0,1]）；
+			// bounds 取数失败时上面已按改前回退补成 1920x1080。
+			fillMouseEventGeometry(&evt, bounds)
 
 			e.lastX, e.lastY = x, y
 			e.lastL, e.lastR, e.lastM = lDown, rDown, mDown
