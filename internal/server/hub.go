@@ -124,12 +124,18 @@ type Hub struct {
 	// onNodeIdentity 在对端通过握手上报自己的节点身份时触发
 	// （remoteIP=连接源 IP，nodeID=对端节点 ID，nodeName=对端广播名），
 	// 服务端据此把入站档案归并到正确的设备（跨 IP 场景按 IP 归并会失效）。
-	onNodeIdentity func(remoteIP, nodeID, nodeName string)
+	// 用 atomic.Pointer 保存：SetNodeIdentityHandler 的写与 readPump 的读跨
+	// goroutine，必须原子访问（此前裸字段读写在 -race 下是数据竞争）。
+	onNodeIdentity atomic.Pointer[func(remoteIP, nodeID, nodeName string)]
 }
 
 // SetNodeIdentityHandler 注册对端节点身份回调（由 server 启动时注入）。
 func (h *Hub) SetNodeIdentityHandler(fn func(remoteIP, nodeID, nodeName string)) {
-	h.onNodeIdentity = fn
+	if fn == nil {
+		h.onNodeIdentity.Store(nil)
+		return
+	}
+	h.onNodeIdentity.Store(&fn)
 }
 
 func NewHub(onSubsChanged func(sysAudioSubs, micAudioSubs, mouseSubs, keyboardSubs int)) *Hub {
@@ -720,8 +726,10 @@ func (c *Client) readPump() {
 				default:
 				}
 			} else if cmd.Action == "set_mapping" {
-				if cmd.NodeID != "" && c.hub.onNodeIdentity != nil {
-					c.hub.onNodeIdentity(c.remoteIP, cmd.NodeID, cmd.NodeName)
+				if cmd.NodeID != "" {
+					if fn := c.hub.onNodeIdentity.Load(); fn != nil {
+						(*fn)(c.remoteIP, cmd.NodeID, cmd.NodeName)
+					}
 				}
 				c.applyMapping(cmd.Audio, cmd.SysAudio, cmd.MicAudio, cmd.Mouse, cmd.Keyboard, cmd.PCM)
 

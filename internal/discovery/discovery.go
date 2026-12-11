@@ -797,8 +797,45 @@ func (s *Service) pruneLoop(ctx context.Context) {
 					}
 				}
 			}
+			// 同拍回收失效的 nodeByIP：peers 已在本拍删完，剩余存活集合即全集。
+			activeIPs := make(map[string]bool, len(s.peers))
+			activeNodeIDs := make(map[string]bool, len(s.peers)+len(s.peerIDByNodeID))
+			for id, p := range s.peers {
+				if p.IP != "" {
+					activeIPs[p.IP] = true
+				}
+				if id != "" {
+					activeNodeIDs[id] = true
+				}
+				if p.ID != "" {
+					activeNodeIDs[p.ID] = true
+				}
+			}
+			for nid, pid := range s.peerIDByNodeID {
+				// peerIDByNodeID 可能滞留指向已删档案的条目（其它路径删 peers 时
+				// 未必同步清理），只有确实指向存活档案的 nodeID 才算活。
+				if _, ok := s.peers[pid]; ok {
+					activeNodeIDs[nid] = true
+				}
+			}
+			s.pruneNodeIPsLocked(activeIPs, activeNodeIDs)
 			s.mu.Unlock()
 		}
+	}
+}
+
+// pruneNodeIPsLocked 回收失效的 nodeByIP 映射（IP -> nodeID）。
+// 调用方必须持有 s.mu 写锁；本函数只看 nodeByIP 与传入的存活集合，不查其它状态。
+// 保守判据：仅当该 IP 不对应任何存活 peer（activeIPs 无此 IP）且映射到的
+// nodeID 也不对应任何存活 peer（activeNodeIDs 无此 nodeID）时才删——
+// IP 或 nodeID 任一仍存活都保留，以免设备换 IP、多网卡或短暂离线后归并信息丢失。
+// activeNodeIDs 应包含存活 peer 的 ID，以及 peerIDByNodeID 中确实指向存活档案的 nodeID。
+func (s *Service) pruneNodeIPsLocked(activeIPs, activeNodeIDs map[string]bool) {
+	for ip, nodeID := range s.nodeByIP {
+		if activeIPs[ip] || activeNodeIDs[nodeID] {
+			continue
+		}
+		delete(s.nodeByIP, ip)
 	}
 }
 
