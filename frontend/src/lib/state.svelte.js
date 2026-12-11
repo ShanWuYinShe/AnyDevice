@@ -2,6 +2,7 @@
 import { api } from './api.js';
 import {
   ensureAudioContext, playPCM, skipPCM, decodeOpus, audioContextState,
+  clearAudioBuffers, suspendAudio,
   onStreamStats, getPlaybackLatencyMs, getOutputLatencyMs, getAudioContextInfo,
 } from './audio.js';
 
@@ -48,6 +49,10 @@ export function targetSubs() {
 }
 
 let lastSubs = { audio: null, sys: null, mic: null, mouse: null, keyboard: null };
+// 上一次计算出的播放并集（sys||mic），用于「从有到无」边沿判定：独立于
+// lastSubs 维护——lastSubs 是 WS 已协商的快照，连接关闭时会被重置为
+// null，拿它判边沿会漏掉断线期间关闭播放的情形。
+let lastPlayAudio = false;
 // 本端 set_mapping 已协商的 pcm 标志（无 WebCodecs AudioDecoder 时为 true，
 // 服务端会把音频解码成无 tag 的裸 float32 PCM 下发）。二进制帧兜底播放
 // 用它区分「确实会收到裸 PCM」与「带未知 tag 的新协议帧」。
@@ -158,8 +163,19 @@ export async function fetchPeers() {
 
 // 订阅同步：目标组合变化且 WS 就绪时发送 set_mapping
 export function sendSubscriptions() {
-  if (!connState.wsOpen) return;
   const t = targetSubs();
+  // 关闭最后一个播放映射（播放并集由有到无）：清空环形缓冲积压并挂起
+  // AudioContext 停止空转。调用点选本函数开头：App 的 $effect 在每次
+  // 目标订阅变化时都调用这里（toggleMapping 回拉与轮询更新
+  // peerState.list 都会触发），且这里已算好 t；边沿判定放在 wsOpen
+  // 早退之前，断线期间关播放也能立即生效。重新开启由 PeerCard 的
+  // primeAudio 触发 ensureAudioContext 的 resume 分支恢复，无需在此处理。
+  if (lastPlayAudio && !t.audio) {
+    clearAudioBuffers();
+    suspendAudio();
+  }
+  lastPlayAudio = t.audio;
+  if (!connState.wsOpen) return;
   if (lastSubs.audio === t.audio && lastSubs.sys === t.sys && lastSubs.mic === t.mic
     && lastSubs.mouse === t.mouse && lastSubs.keyboard === t.keyboard) return;
   // pcm：客户端没有 WebCodecs AudioDecoder（Wails macOS WKWebView / Safari）时
