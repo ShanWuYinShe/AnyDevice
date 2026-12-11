@@ -231,6 +231,33 @@ jobs:
           find release-assets -type f \( -name '*.zip' -o -name '*.exe' -o -name '*.AppImage' -o -name 'any_device-linux-amd64' \) -exec cp {} assets/ \;
           ls -lh assets
 
+      - name: 生成 SHA256SUMS 校验清单
+        run: |
+          set -e
+          # sha256sum 是 ubuntu-22.04 runner 自带的 coreutils 命令；本机 macOS 的
+          # /sbin/sha256sum 已实测存在且输出格式一致（哈希 + 两空格 + 裸文件名）
+          # 断言：assets/ 至少有一个产物文件，避免发布一个空清单
+          #（上方 find 若无匹配会静默拷出空目录，不在此拦截就会生成空清单）
+          shopt -s nullglob
+          asset_files=(assets/*)
+          if [ "${#asset_files[@]}" -eq 0 ]; then
+            echo "错误：assets/ 下没有任何产物文件，拒绝生成空的 SHA256SUMS" >&2
+            exit 1
+          fi
+          # 在 assets/ 内以裸文件名算校验和：清单里不带目录前缀，下载后能直接 -c 校验；
+          # 跳过 SHA256SUMS 本身：外层重定向会先创建该文件，glob 可能把它算进去
+          (
+            cd assets
+            for f in *; do
+              case "$f" in
+                SHA256SUMS) continue ;;
+              esac
+              [ -f "$f" ] || continue
+              sha256sum "$f"
+            done
+          ) > assets/SHA256SUMS
+          cat assets/SHA256SUMS
+
       - name: 生成 Release 说明
         # 用 python 生成：避免 heredoc 在 YAML 块标量里的缩进污染 Markdown，
         # 也避免 shell 变量展开与 YAML 语法冲突
@@ -265,6 +292,7 @@ jobs:
               "- **Linux**：AppImage 需 chmod +x；无图形环境可用 -no-ui 纯服务模式。",
               "", "### 校验", "",
               f"各文件由 GitHub Actions 从 tag {tag} 构建，版本号经 ldflags 注入（any_device -list 可查看）。", "",
+              f"下载后在文件所在目录运行 {BT}shasum -a 256 -c SHA256SUMS{BT} 即可逐个校验（Linux 可用 {BT}sha256sum -c SHA256SUMS{BT}）。",
           ]
           notes = "\n".join(lines)
           pathlib.Path("release-notes.md").write_text(notes, encoding="utf-8")

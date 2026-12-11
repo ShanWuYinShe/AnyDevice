@@ -60,7 +60,18 @@ cp third_party/libopus/COPYING "$MAC_APP/Contents/Resources/third_party/libopus-
 if [ -f "build/AppIcon.icns" ]; then
     cp "build/AppIcon.icns" "$MAC_APP/Contents/Resources/AppIcon.icns"
 fi
-codesign -s - -f "$MAC_APP" >/dev/null 2>&1 || true
+# ad-hoc 签名：失败必须立刻暴露。旧写法 >/dev/null 2>&1 || true 会把失败吞掉，
+# 产出未签名/签名损坏的 .app，用户侧只剩 Gatekeeper 拦截或权限异常且无从排查
+if ! codesign -s - -f "${MAC_APP}"; then
+    echo "错误：ad-hoc 签名失败（codesign -s - -f ${MAC_APP}），已停止构建，请查看上方 codesign 输出定位原因" >&2
+    exit 1
+fi
+# 签名后再独立验签：签名命令返回 0 不等于 bundle 完整（例如包内文件在签名后被改动）
+if ! codesign --verify --strict "${MAC_APP}"; then
+    echo "错误：ad-hoc 签名校验失败（codesign --verify --strict ${MAC_APP}）" >&2
+    echo "提示：ad-hoc 签名失败可能意味着 bundle 内有不可签名的内容（如签名后被修改的文件或特殊权限文件），请检查 ${MAC_APP} 的内容与上方 codesign 输出" >&2
+    exit 1
+fi
 
 if command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
     # Windows Wails 版（Wails 的 Windows 前端为纯 Go，音频包走 mingw cgo）
