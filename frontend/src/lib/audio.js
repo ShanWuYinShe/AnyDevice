@@ -41,6 +41,19 @@ class PCMRingPlayer extends AudioWorkletProcessor {
     this.limiterGain = 1.0;
     this.port.onmessage = (e) => {
       const msg = e.data;
+      if (msg && msg.type === 'clear') {
+        // 清空环形缓冲并回到预缓冲等待：关闭播放后丢弃积压尾音，
+        // 不再把已缓冲音频播完。targetMs 与 limiterGain 故意不动——
+        // 自适应目标跨关开保持，避免每次重开都从 60ms 重新起跳。
+        this.filled = 0;
+        this.readIdx = 0;
+        this.writeIdx = 0;
+        this.priming = true;
+        this.stableFrames = 0;
+        this.underflows = 0;
+        this.overflows = 0;
+        return;
+      }
       if (!msg || msg.type !== 'pcm') return;
       const left = msg.left, right = msg.right;
       const n = left.length;
@@ -230,6 +243,27 @@ export function audioWorkletError() {
   return workletError;
 }
 
+// abandonAudioContext 作废本次创建/加载失败的 AudioContext：关闭并置空、
+// 复位就绪标志与节点/待播队列，使下一次 ensureAudioContext 能重新走
+// 创建+加载流程。此前失败后 ctx 留在原地，入口守卫（if (audioCtx) 直接
+// resume 返回）使加载流程永不再走——一次失败即本次页面生命周期内
+// 永久无声。close() 返回 Promise，这里忽略结果。
+function abandonAudioContext() {
+  const ctx = audioCtx;
+  audioCtx = null;
+  workletReady = false;
+  nodes.sys = null;
+  nodes.mic = null;
+  pending.sys = [];
+  pending.mic = [];
+  if (ctx) {
+    try {
+      const p = ctx.close();
+      if (p && p.catch) p.catch(() => {});
+    } catch (_) { /* 已关闭则忽略 */ }
+  }
+}
+
 export function ensureAudioContext() {
   if (audioCtx) {
     if (audioCtx.state === 'suspended') {
@@ -254,6 +288,8 @@ export function ensureAudioContext() {
   }
   if (!audioCtx.audioWorklet) {
     workletError = '浏览器不支持 AudioWorklet';
+    // 同样作废 ctx：只 return 会让 ctx 留在原地，入口守卫永不重试
+    abandonAudioContext();
     return;
   }
   const blob = new Blob([WORKLET_SOURCE], { type: 'application/javascript' });
@@ -302,8 +338,32 @@ export function ensureAudioContext() {
       }
     })
     .catch((e) => {
+      // 加载失败：回收 blob URL 防泄漏，并作废本次 ctx 使下次能重试；
+      // 仍只写 workletError 不抛异常，不阻断 toggleMapping 的 API 调用
+      URL.revokeObjectURL(url);
       workletError = String((e && e.message) || e);
+      abandonAudioContext();
     });
+}
+
+// clearAudioBuffers 清空两个播放环形缓冲并丢弃未就绪前缓存的待播包：
+// 关闭最后一个播放映射时调用，停止后不再播完积压尾音。
+export function clearAudioBuffers() {
+  for (const key of ['sys', 'mic']) {
+    const node = nodes[key];
+    if (node && workletReady) node.port.postMessage({ type: 'clear' });
+  }
+  pending.sys = [];
+  pending.mic = [];
+}
+
+// suspendAudio 挂起 AudioContext 停止音频线程空转（静音循环）：
+// 全部播放关闭时调用；可逆——之后重新开启时 ensureAudioContext 的
+// resume 分支恢复。不用 disconnect 或 process 返回 false（不可逆）。
+export function suspendAudio() {
+  if (audioCtx && audioCtx.state === 'running') {
+    audioCtx.suspend();
+  }
 }
 
 // pushPCMFloats 把立体声 float 帧写入对应 ring

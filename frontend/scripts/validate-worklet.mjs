@@ -4,6 +4,7 @@
 //   初始 60ms；理想网络 ~20s 降到 40ms；断流 220ms 后目标 +30ms 且欠载
 //   计 1 次；连续断流封顶 200ms；±8ms 抖动下不再欠载；丢包目标自动上调
 //   且全程在 [40,200]；软限幅只衰减永不放大。改 worklet 自适应逻辑后
+//   S9：clear 清空环形缓冲后输出静音并恢复 priming，但不改变 targetMs。
 //   必须重跑：bun run test:worklet（CI macos job 已挂）。
 // 断言全部基于确定性 PRNG（mulberry32），虚拟时钟无真实等待。
 import { readFileSync } from "node:fs";
@@ -218,6 +219,43 @@ function check(name, cond, detail) {
   for (let k = 0; k < 5; k++) d.feedStereo(PACKET, 1.2);
   d.run(40);
   check("S8 限幅输出不超过 0.95", d.maxOutAmp <= 0.95 + 1e-6, "峰值 " + d.maxOutAmp.toFixed(4));
+}
+
+// S9：clear 清空环形缓冲（关播放后不能播完积压尾音），但不重置自适应目标。
+// 先喂到稳态出声，再制造一次欠载把目标抬到 90ms、underflows=1，这样
+// clear 后 underflows 归零与 targetMs 保持 90 都是可区分断言
+//（空操作 clear 会让 filled>0、priming=false、输出非零、underflows=1）。
+{
+  const w = makeWorklet(SR, 96000);
+  const d = new Driver(w);
+  d.run(200, { amp: 0.5 });
+  d.stopFeed(); d.run(220); // 欠载一次：目标 60→90ms，重新 priming
+  d.resumeFeed(); d.run(500); // 重新预缓冲并出声
+  const targetBefore = w.targetMs;
+  check("S9 前置：出声且非 priming", !w.priming && w.filled > 0 && d.maxOutAmp > 0,
+    "priming=" + w.priming + " filled=" + w.filled + " maxAmp=" + d.maxOutAmp);
+  check("S9 前置：欠载后目标 90ms 且 underflows=1", targetBefore === 90 && w.underflows === 1,
+    "targetMs=" + targetBefore + " underflows=" + w.underflows);
+  w.port.onmessage({ data: { type: "clear" } });
+  d.tick(); // clear 后一个渲染量子（期间不喂新包）
+  let silentAfterClear = true;
+  for (let i = 0; i < QUANTUM; i++) {
+    if (d.out[0][i] !== 0 || d.out[1][i] !== 0) silentAfterClear = false;
+  }
+  check("S9 clear 后输出全 0", silentAfterClear);
+  check("S9 clear 后 filled 归零且恢复 priming", w.filled === 0 && w.priming === true,
+    "filled=" + w.filled + " priming=" + w.priming);
+  check("S9 clear 后读写指针归零", w.readIdx === 0 && w.writeIdx === 0,
+    "readIdx=" + w.readIdx + " writeIdx=" + w.writeIdx);
+  check("S9 clear 不改变 targetMs", w.targetMs === targetBefore,
+    targetBefore + " → " + w.targetMs);
+  check("S9 clear 清零欠载/溢出计数", w.underflows === 0 && w.overflows === 0,
+    "underflows=" + w.underflows + " overflows=" + w.overflows);
+  // clear 不是把 processor 弄死：重新喂流后应能重新预缓冲并出声
+  d.maxOutAmp = 0;
+  d.resumeFeed(); d.run(500);
+  check("S9 clear 后重新喂流能正常播放", !w.priming && d.maxOutAmp > 0,
+    "priming=" + w.priming + " maxAmp=" + d.maxOutAmp);
 }
 
 if (failures > 0) { console.error("=== WORKLET-VALIDATE-FAILED: " + failures + " 项 ==="); process.exit(1); }
