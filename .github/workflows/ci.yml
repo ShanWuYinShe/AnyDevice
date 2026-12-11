@@ -66,6 +66,12 @@ jobs:
         working-directory: frontend
         run: bun run test:worklet
 
+      - name: WS 重连退避数值验证
+        # 锁定指数退避阶梯/封顶/抖动界/下限与复位语义，详见
+        # frontend/scripts/validate-ws-backoff.mjs 头注
+        working-directory: frontend
+        run: bun run test:ws
+
       - name: 前端构建（产物嵌入 internal/web/dist）
         working-directory: frontend
         run: bun run build

@@ -1,5 +1,6 @@
 // 全局响应式状态（Svelte 5 runes 模块）：数据轮询、WebSocket 流、订阅同步
 import { api } from './api.js';
+import { nextReconnectDelay } from './ws-backoff.js';
 import {
   ensureAudioContext, playPCM, skipPCM, decodeOpus, audioContextState,
   clearAudioBuffers, suspendAudio,
@@ -197,6 +198,13 @@ export function sendSubscriptions() {
 // —— WebSocket 音频与遥测流 ——
 let ws = null;
 let reconnectTimer = null;
+// 连续重连失败次数：onopen 时归零，onclose 时传给纯函数算退避并自增
+let reconnectAttempt = 0;
+// 心跳判活：最近一次收到任何 WS 消息的时刻 + 本连接是否收到过 pong。
+// 「至少收到过一次 pong」才启用 watchdog：旧服务端不支持 pong 时空闲
+// 无消息是正常态，强判活会每 30s 误杀一次连接。
+let lastInboundAt = 0;
+let hasReceivedPong = false;
 // 生命周期停止标志：startPolling 的清理函数置位，阻止 close() 异步触发的
 // onclose 再无条件安排重连（否则组件卸载后会留下无人管理的僵尸 WS）；
 // 重新 startPolling 时复位，重连走同一套防重入路径。
@@ -324,6 +332,10 @@ export async function connectWebSocket() {
 
   ws.onopen = () => {
     connState.wsOpen = true;
+    // 连接成功：退避归零；本连接判活状态重新开始计（须等首个 pong 才启用 watchdog）
+    reconnectAttempt = 0;
+    lastInboundAt = Date.now();
+    hasReceivedPong = false;
     report('ws_open', 'readyState=' + ws.readyState);
     // 连接建立即同步当前订阅（服务端对本机客户端默认不订阅）
     sendSubscriptions();
@@ -334,6 +346,8 @@ export async function connectWebSocket() {
   };
 
   ws.onmessage = (event) => {
+    // 任何入站消息（音频帧/遥测/pong）都刷新判活时间戳
+    lastInboundAt = Date.now();
     if (event.data instanceof ArrayBuffer) {
       // 接收速率统计：每 2 秒刷新到 audioRate（卡片可见）
       const nowMs = performance.now();
@@ -391,6 +405,7 @@ export async function connectWebSocket() {
     if (typeof event.data === 'string') {
       try {
         const msg = JSON.parse(event.data);
+        if (msg.type === 'pong') hasReceivedPong = true;
         // 写入带时间戳（{ text, at }）：光标/按键是瞬时状态，由 fetchPeers
         // 轮询清除过期条目（pruneTelemetry），不新增定时器
         if (msg.type === 'mouse' && msg.peer_id) {
@@ -417,7 +432,11 @@ export async function connectWebSocket() {
     report('ws_close', 'code=' + (e && e.code) + ' reason=' + (e && e.reason) + ' wasClean=' + (e && e.wasClean));
     // 重连后服务端订阅回到默认值：重置已发送标记，onopen 时重新同步
     lastSubs = { audio: null, sys: null, mic: null, mouse: null, keyboard: null };
-    reconnectTimer = setTimeout(connectWebSocket, 2000);
+    // 指数退避（1s 起、x2、封顶 30s、±20% 抖动），替代固定 2s：服务端
+    // 长时间不可用时不空转重连，短暂抖动又能尽快恢复
+    const delay = nextReconnectDelay(reconnectAttempt);
+    reconnectAttempt++;
+    reconnectTimer = setTimeout(connectWebSocket, delay);
   };
 }
 
@@ -551,10 +570,34 @@ export function startPolling() {
     if (document.hidden) return;
     fetchSelf();
   }, 5000);
+  // 应用层心跳：连上后每 10s 发 ping（服务端回 pong）。只在连接 OPEN 且
+  // 未停止时发；stopped 置位后（卸载中）不得再发。
+  const heartbeatTimer = setInterval(() => {
+    if (stopped || !ws || ws.readyState !== WebSocket.OPEN) return;
+    try {
+      ws.send(JSON.stringify({ action: 'ping' }));
+    } catch {
+      // readyState 检查与 send 之间连接可能已断（InvalidStateError）：
+      // 定时器回调内未捕获异常在桌面壳无控制台可查，直接忽略，
+      // 下一轮 watchdog/onclose 会走正常重连路径
+    }
+  }, 10000);
+  // 判活 watchdog：每 5s 检查，本连接收到过 pong 且 30s 无任何入站消息
+  // （3 次 ping 无回应）才主动 close 走既有 onclose 重连路径。仅靠
+  // TCP 存活发现不了对端进程假死/网络黑洞，必须用应用层消息判活。
+  const watchdogTimer = setInterval(() => {
+    if (stopped || !connState.wsOpen || !hasReceivedPong) return;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    if (Date.now() - lastInboundAt > 30000) {
+      ws.close();
+    }
+  }, 5000);
   return () => {
     stopped = true;
     clearInterval(peersTimer);
     clearInterval(selfTimer);
+    clearInterval(heartbeatTimer);
+    clearInterval(watchdogTimer);
     clearTimeout(reconnectTimer);
     if (ws) {
       // 先摘除 onclose 再 close：close 异步触发的 onclose 不再无条件安排重连
