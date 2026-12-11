@@ -684,6 +684,12 @@ func (pm *PeerManager) shouldRetry(peerID string, sessionCtx context.Context) bo
 // 返回 true 表示连接已断开但映射仍需要连接（调用方应安排自动重连）；
 // 返回 false 表示不应重连（被 disconnect、映射已关闭或会话取消）。
 func (pm *PeerManager) runPeerConnection(sessionCtx context.Context, peerID, target string, conn *websocket.Conn, latency int64) (willRetry bool) {
+	// 对端 OS 只在建连时查一次，但 peerOS 内部的 discovery.GetPeers() 会拿
+	// discovery 的锁并做 O(n) 去重 + 网卡枚举——放到 pm.mu 里做等于每次建连
+	// 短暂阻塞全部 SetMapping/ListPeers。它只依赖 peerID、不依赖 pm 的映射状态，
+	// 因此提到加锁之前算。
+	peerOS := pm.peerOS(peerID)
+
 	pm.mu.Lock()
 	mapping, ok := pm.mappings[peerID]
 	if !ok {
@@ -716,7 +722,7 @@ func (pm *PeerManager) runPeerConnection(sessionCtx context.Context, peerID, tar
 		cancel:    cancel,
 		startTime: time.Now(),
 		decoders:  make(map[string]*audio.OpusDecoder),
-		peerOS:    pm.peerOS(peerID),
+		peerOS:    peerOS,
 	}
 	// 连接建立即声明本端需要的流订阅（此前依赖对端默认全开；
 	// 现在对端把默认订阅收紧后，必须显式握手，否则收不到任何流）。
