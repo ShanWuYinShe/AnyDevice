@@ -14,6 +14,9 @@ go build -tags wails,desktop,production \
 ```
 
 - 以上构建命令只用于调试/出包（重活交 CI），不是提交前门禁；日常提交只跑下节「CI 门禁与本地验证分工」的秒级检查。
+- **安全模型是「可信局域网、不做鉴权」**（产品决策）：`/api/*` 与 `/ws` 只做浏览器 `Origin` 跨源校验，不是身份认证；
+  不要把它列为待修的安全缺陷，也不要擅自加鉴权/加密改变这一模型。若要改变，属于产品决策，需用户明确要求。
+  相关使用边界写在 README 的「安全模型（信任边界）」一节。
 - **发布产物必须是 `.app` 包**：裸二进制没有 `Info.plist`，ATS 本地网络例外与麦克风用途声明都不生效，
   WKWebView 里的 WebSocket/麦克风会直接失败。
 - **无标签 `go build` 会回退成浏览器 `--app` 独立窗口模式**（`desktop_browser.go`；macOS 无 Chrome/Edge 时回退 `webview_go`/WKWebView），只适合调试，别当发布态验证。
