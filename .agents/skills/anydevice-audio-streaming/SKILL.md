@@ -144,7 +144,7 @@ description: AnyDevice 跨设备实时音频流（采集→传输→播放）架
   订阅计数应为 0，宽限到点后旧端才变 1。
 - **接收端解码门控**：把对端 Opus 解码成 PCM 只应发生在「确实有客户端需要 PCM 且订阅了该流」时
   （WKWebView/Safari 无 WebCodecs AudioDecoder 才需要）。否则每帧解码 + 每包约 16KB 分配是纯浪费
-  （实测 0.15–0.21% 单核/路 + 1.6MB/s）；Windows/Chrome 客户端应继续收 Opus。
+  （占用以同场景采样现测为准）；Windows/Chrome 客户端应继续收 Opus。
 - **采集编码零分配**：`accum` 按帧容量预分配 + 编码后原地左移（`copy` 后缩长），不要用
   `accum = accum[N:]`（容量很快耗尽、反复扩容）；让编码器直接消费采集的 float32 小端字节流，
   省掉每块一份 `[]float32` 中转（10ms 立体声 ≈3.8KB/块，两路 ≈1MB/s 堆分配）。
