@@ -185,7 +185,7 @@ description: AnyDevice 跨设备实时音频流（采集→传输→播放）架
   可用 Node 脚本按上一节方法加载真实 `WORKLET_SOURCE` 做数值仿真（无需浏览器），覆盖慢降/快升/上下限。
 - `audio_stats`/新字段回归：`go test ./internal/audio -run 'Adaptive|EncoderParams|SetEncoder' -v`
   与 `go test ./internal/server -run 'Latency|Status' -v` 覆盖决策表、编码参数切换与 /api/status 字段。
-- 抓前端实收 PCM：浏览器一律走 `agent-browser`（红线见用户级 `browser-automation-safety`，禁止自行 spawn Chrome、禁止写自研 CDP 管线）→ CDP `Network.enable` → `Network.webSocketFrameReceived`（payloadData 为 base64，opcode 2 是二进制）→ numpy 分析削波/超界样本/跳变分布/重复块/静音段/频谱。
+- 抓前端实收 PCM：交互式观察优先用当前 harness 原生浏览器/CUA；需要程序化抓帧时直接使用上游 `agent-browser` 的唯一 `--session`，通过其 `get cdp-url` / `eval` 能力启用 `Network.enable` 并读取 `Network.webSocketFrameReceived`（payloadData 为 base64，opcode 2 是二进制），结束后只关闭自己的 session，再分析削波/超界样本/跳变分布/重复块/静音段/频谱。不要自行 spawn Chrome、使用共享 owner 或编写常驻 CDP 管线。
 - node 的 WebSocket 二进制帧默认是 Blob，必须显式 `ws.binaryType = 'arraybuffer'`（否则统计恒 0）。
 - 音频特征判断：真实音频为多频成分连续波形；恒定幅度周期信号或大量 DC 分量 = 非音频内容。
 - 单测：`go test ./internal/...`（音频与 WS 相关覆盖集中在 `internal/audio`、`internal/server`、`internal/mouse`、`internal/keyboard`）。
