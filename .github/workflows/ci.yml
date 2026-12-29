@@ -43,6 +43,14 @@ jobs:
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6  # v2
 
+      - name: 缓存 Bun 依赖下载
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('frontend/bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-${{ runner.arch }}-
+
       - name: gofmt 检查
         run: test -z "$(gofmt -l main.go internal/)" || { gofmt -l main.go internal/; exit 1; }
 
@@ -167,6 +175,14 @@ jobs:
           go-version: stable
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6  # v2
+
+      - name: 缓存 Bun 依赖下载
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('frontend/bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-${{ runner.arch }}-
 
       - name: 安装 GTK/WebKitGTK/Opus 构建依赖
         run: |
@@ -339,6 +355,15 @@ jobs:
       # 返回目录列表页（无界面）；
       # 这里构建并断言，确保 CI 打出的 Windows 包里真的带界面。
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6  # v2
+
+      - name: 缓存 Bun 依赖下载
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('frontend/bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-${{ runner.arch }}-
+
       - name: 构建前端（嵌入 internal/web/dist）
         shell: bash
         run: ./scripts/build-frontend.sh
